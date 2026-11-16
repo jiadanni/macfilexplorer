@@ -103,21 +103,7 @@ extension FileBrowserActionHelper {
     
     /// Duplicates a file or folder.
     static func duplicate(_ url: URL) throws -> URL {
-        let fileManager = FileManager.default
-        let parentURL = url.deletingLastPathComponent()
-        let originalName = url.lastPathComponent
-        let ext = (originalName as NSString).pathExtension
-        let nameWithoutExt = (originalName as NSString).deletingPathExtension
-        
-        var counter = 1
-        var newURL: URL
-        repeat {
-            let newName = "\(nameWithoutExt) copy\(counter > 1 ? " \(counter)" : "")\(!ext.isEmpty ? ".\(ext)" : "")"
-            newURL = parentURL.appendingPathComponent(newName)
-            counter += 1
-        } while fileManager.fileExists(atPath: newURL.path)
-        
-        try fileManager.copyItem(at: url, to: newURL)
+        let (newURL, _) = try FileOperationService.duplicate(url: url)
         return newURL
     }
     

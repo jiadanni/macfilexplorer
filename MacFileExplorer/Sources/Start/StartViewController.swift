@@ -204,7 +204,7 @@ class StartViewController: NSViewController {
 
         ContextualPermissionManager.shared.requestFolderAccess(
             folder: folder,
-            reason: "Founder needs access to your \(folder.lastPathComponent) folder to open it here."
+            reason: "\(AppConfig.appName) needs access to your \(folder.lastPathComponent) folder to open it here."
         ) { [weak self] granted in
             if granted {
                 self?.handleOpenFolder(folder)

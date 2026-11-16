@@ -283,7 +283,7 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
     private func showFullDiskAccessAlert() {
         let alert = NSAlert()
         alert.messageText = "Full Disk Access Required"
-        alert.informativeText = "To scan the entire system, MacFileExplorer needs Full Disk Access. Would you like to grant this permission in System Preferences?"
+        alert.informativeText = "To scan the entire system, \(AppConfig.appName) needs Full Disk Access. Would you like to grant this permission in System Preferences?"
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Open System Preferences")
         alert.addButton(withTitle: "Choose Different Folder")
@@ -484,15 +484,8 @@ extension StorageAnalyzerTabViewController: NSWindowDelegate {
 enum StorageTrash {
     /// Moves each item to the Trash and returns a description of every failure.
     static func moveToTrash(_ items: [StorageItem]) -> [String] {
-        var failures: [String] = []
-        for item in items {
-            do {
-                try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
-            } catch {
-                failures.append("'\(item.url.lastPathComponent)': \(error.localizedDescription)")
-            }
-        }
-        return failures
+        let result = FileOperationService.moveToTrash(items: items.map { $0.url })
+        return result.failures
     }
 
     @MainActor

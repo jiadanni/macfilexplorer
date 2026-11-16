@@ -370,7 +370,13 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
         }
 
         do {
-            try FileManager.default.moveItem(at: source, to: destination)
+            let (_, undoRecord) = try FileOperationService.rename(item: source, to: newName)
+            if let window = NSApp.keyWindow, let undoManager = window.undoManager {
+                undoManager.registerUndo(withTarget: self) { _ in
+                    FileOperationService.undo(undoRecord)
+                }
+                undoManager.setActionName("Rename")
+            }
             delegate?.refreshDirectory()
         } catch {
             delegate?.showError("Failed to rename '\(item.name)': \(error.localizedDescription)")
@@ -401,6 +407,12 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
         let newURL = parent.appendingPathComponent(folderName, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: newURL, withIntermediateDirectories: false, attributes: nil)
+            if let window = NSApp.keyWindow, let undoManager = window.undoManager {
+                undoManager.registerUndo(withTarget: self) { _ in
+                    FileOperationService.undo(.copy(createdURLs: [newURL]))
+                }
+                undoManager.setActionName("New Folder")
+            }
             delegate?.refreshDirectory()
         } catch {
             delegate?.showError("Failed to create folder: \(error.localizedDescription)")
@@ -419,6 +431,12 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
 
         let created = FileManager.default.createFile(atPath: newFileURL.path, contents: Data(), attributes: nil)
         if created {
+            if let window = NSApp.keyWindow, let undoManager = window.undoManager {
+                undoManager.registerUndo(withTarget: self) { _ in
+                    FileOperationService.undo(.copy(createdURLs: [newFileURL]))
+                }
+                undoManager.setActionName("New File")
+            }
             delegate?.refreshDirectory()
         } else {
             delegate?.showError("Failed to create file '\(fileName)'.")

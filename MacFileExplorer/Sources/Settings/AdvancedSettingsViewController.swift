@@ -195,7 +195,7 @@ final class AdvancedSettingsViewController: NSViewController {
     @objc func exportSettings(_ sender: NSButton) {
         let savePanel = NSSavePanel()
         savePanel.allowedContentTypes = [.json]
-        savePanel.nameFieldStringValue = "MacFileExplorer Settings.json"
+        savePanel.nameFieldStringValue = AppConfig.settingsExportFileName
         savePanel.title = "Export Settings"
         savePanel.message = "Choose where to save your settings"
 

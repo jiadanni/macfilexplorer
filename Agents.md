@@ -47,8 +47,9 @@ This project is a native macOS file explorer built with **Swift** and **AppKit**
 
 ## 🗂️ Key Files & Entry Points
 
-- `MacFileExplorer/Sources/App/AppConfig.swift`: Global constants and app-wide configuration.
-- `MacFileExplorer/Sources/Core/Models/FileItem.swift`: Fundamental model for files and directories.
+- `MacFileExplorer/Sources/App/AppConfig.swift`: Global constants and app-wide configuration (dynamic branding SSOT).
+- `MacFileExplorer/Sources/Core/Models/FileItem.swift`: Fundamental model for files and directories (thread-safe, async child loading).
+- `MacFileExplorer/Sources/Core/Services/FileOperationService.swift`: Unified file operations engine (trash, duplicate, rename) with undo support.
 - `MacFileExplorer/Sources/Core/Storage/SettingsStoreProtocol.swift`: Primary settings abstraction for injection and testing.
 - `MacFileExplorer/Sources/App/MainWindowController.swift`: Manages the primary window and high-level layout.
 - `MacFileExplorer/Sources/FileBrowser/Coordinators/`: Main file browser state and behavior coordinators.

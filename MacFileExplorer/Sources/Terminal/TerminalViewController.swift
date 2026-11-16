@@ -42,6 +42,9 @@ class TerminalViewController: NSViewController {
     private static let maxScrollbackUTF16 = 400_000
     private static let maxCommandHistory = 1000
     private(set) var lastSyncedDirectory: String?
+    /// Whether alternate screen buffer (e.g. vim, less, top) is currently active.
+    private(set) var isAlternateScreenActive = false
+    private var savedScrollbackAttributedString: NSAttributedString?
     /// Everything currently shown in the terminal view (for tests).
     var textViewStringForTesting: String { textView?.string ?? "" }
     private var inputBuffer = ""
@@ -418,6 +421,24 @@ class TerminalViewController: NSViewController {
             } else {
                 // Sentinel not found yet in this chunk, discard all to keep UI clean.
                 return
+            }
+        }
+
+        // Check for alternate screen buffer switching (?1049h / ?1049l)
+        if text.contains("\u{1B}[?1049h") || text.contains("\u{1B}[?47h") || text.contains("\u{1B}[?1047h") {
+            if !isAlternateScreenActive {
+                isAlternateScreenActive = true
+                savedScrollbackAttributedString = textView.textStorage.map { NSAttributedString(attributedString: $0) }
+                textView.textStorage?.setAttributedString(NSAttributedString())
+            }
+        }
+        if text.contains("\u{1B}[?1049l") || text.contains("\u{1B}[?47l") || text.contains("\u{1B}[?1047l") {
+            if isAlternateScreenActive {
+                isAlternateScreenActive = false
+                if let saved = savedScrollbackAttributedString {
+                    textView.textStorage?.setAttributedString(saved)
+                    savedScrollbackAttributedString = nil
+                }
             }
         }
 
@@ -820,6 +841,20 @@ class TerminalViewController: NSViewController {
         let pendingInput = promptLocation <= nsText.length ? nsText.substring(from: promptLocation) : ""
         if byte == 0x04, isAtPrompt, !pendingInput.isEmpty { return } // Ctrl-D only ends an empty line
         if byte == 0x03, isAtPrompt, !pendingInput.isEmpty { replaceCurrentInput(with: "") }
+
+        // Deliver signal directly to the foreground process group on the PTY
+        if byte == 0x03 { // SIGINT (Ctrl-C)
+            let pgrp = tcgetpgrp(masterFD)
+            if pgrp > 0 {
+                kill(-pgrp, SIGINT)
+            }
+        } else if byte == 0x1A { // SIGTSTP (Ctrl-Z)
+            let pgrp = tcgetpgrp(masterFD)
+            if pgrp > 0 {
+                kill(-pgrp, SIGTSTP)
+            }
+        }
+
         var value = byte
         _ = write(masterFD, &value, 1)
     }
@@ -1253,7 +1288,14 @@ extension TerminalViewController: NSTextViewDelegate {
             // If already past history (historyIndex >= commandHistory.count), stay there
             return true
         } else if commandSelector == #selector(NSResponder.insertTab(_:)) {
-            writeToShell("\t")
+            // Synchronize uncommitted typed line with ZLE before sending tab for completion
+            let fullText = textView.string as NSString
+            let currentInput = fullText.substring(from: promptLocation)
+            if !currentInput.isEmpty {
+                writeToShell(currentInput + "\t")
+            } else {
+                writeToShell("\t")
+            }
             return true
         }
         return false

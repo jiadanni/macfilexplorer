@@ -24,6 +24,8 @@ class FileBrowserDataSource {
     private var currentLoadCancelledFlag = Atomic<Bool>(wrappedValue: false)
     private var unfilteredItems: [FileItem] = []
     private var isUpdatingSilently = false
+    private var fileSystemMonitor: FileSystemMonitor?
+    private var liveRefreshDebounceTask: Task<Void, Never>?
 
     var showsHiddenFiles: Bool = false {
         didSet { 
@@ -86,7 +88,26 @@ class FileBrowserDataSource {
             isUpdatingSilently = false
         }
         
+        setupFileSystemMonitor()
         loadData(isSearch: isSearch)
+    }
+
+    private func setupFileSystemMonitor() {
+        let targetURL = currentDirectory
+        fileSystemMonitor = FileSystemMonitor(url: targetURL) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.handleFileSystemChange()
+            }
+        }
+    }
+
+    private func handleFileSystemChange() {
+        liveRefreshDebounceTask?.cancel()
+        liveRefreshDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000) // 250ms debounce
+            guard !Task.isCancelled, let self = self else { return }
+            self.reload()
+        }
     }
     
     func reload() {

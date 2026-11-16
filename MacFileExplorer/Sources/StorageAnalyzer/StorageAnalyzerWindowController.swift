@@ -170,7 +170,7 @@ class StorageAnalyzerWindowController: NSWindowController {
     private func showFullDiskAccessAlert() {
         let alert = NSAlert()
         alert.messageText = "Full Disk Access Required"
-        alert.informativeText = "To scan the entire system, MacFileExplorer needs Full Disk Access. Would you like to grant this permission in System Preferences?"
+        alert.informativeText = "To scan the entire system, \(AppConfig.appName) needs Full Disk Access. Would you like to grant this permission in System Preferences?"
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Open System Preferences")
         alert.addButton(withTitle: "Choose Different Folder")

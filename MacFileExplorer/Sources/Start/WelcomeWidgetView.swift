@@ -13,7 +13,7 @@ class WelcomeWidgetView: StartWidgetView {
     private var quickStartButton: NSButton!
 
     init() {
-        super.init(title: "Welcome to Founder", icon: AppDesignSystem.Icons.start, dismissible: true)
+        super.init(title: "Welcome to \(AppConfig.appName)", icon: AppDesignSystem.Icons.start, dismissible: true)
         setupContent()
     }
 

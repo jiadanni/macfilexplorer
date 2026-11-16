@@ -52,7 +52,7 @@ final class PermissionsSettingsViewController: NSViewController {
         titleLabel.font = NSFont.boldSystemFont(ofSize: NSFont.systemFontSize + 2)
         stackView.addArrangedSubview(titleLabel)
 
-        let descriptionLabel = NSTextField(labelWithString: "Manage permissions for MacFileExplorer. Click 'Open Settings' to change permissions in System Preferences.")
+        let descriptionLabel = NSTextField(labelWithString: "Manage permissions for \(AppConfig.appName). Click 'Open Settings' to change permissions in System Preferences.")
         descriptionLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         descriptionLabel.textColor = .secondaryLabelColor
         descriptionLabel.maximumNumberOfLines = 0
@@ -197,7 +197,7 @@ final class PermissionsSettingsViewController: NSViewController {
         titleLabel.font = NSFont.boldSystemFont(ofSize: NSFont.systemFontSize + 2)
         stackView.addArrangedSubview(titleLabel)
 
-        let descLabel = NSTextField(labelWithString: "These are folders you have explicitly granted MacFileExplorer access to. You can reveal them in Finder or revoke access.")
+        let descLabel = NSTextField(labelWithString: "These are folders you have explicitly granted \(AppConfig.appName) access to. You can reveal them in Finder or revoke access.")
         descLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
         descLabel.textColor = .secondaryLabelColor
         descLabel.maximumNumberOfLines = 0

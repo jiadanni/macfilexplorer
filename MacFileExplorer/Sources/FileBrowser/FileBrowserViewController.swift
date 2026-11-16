@@ -621,19 +621,53 @@ extension FileBrowserViewController: FileBrowserZoomCoordinatorDelegate {
 
 extension FileBrowserViewController: FileBrowserDataSourceDelegate {
     func dataSource(_ dataSource: FileBrowserDataSource, didLoadItems items: [FileItem]) {
-        // Data loaded, update UI. Filtering and sorting are handled by the data source.
-        // Actually, dataSource handles sort/filter on its data.
-        // But we need to update the views.
-        
-        // Wait, dataSource.rootItem.children are now ready.
-        // We just need to reload views.
         Task { @MainActor [weak self] in
             guard let self else { return }
+
+            // Preserve selection and scroll position across reloads
+            let selectedURLs = Set(self.selectionCoordinator.selectedItems().map { $0.url })
+            let outlineScroll = self.scrollView?.contentView.bounds.origin
+            let collectionScroll = self.collectionViewScrollView?.contentView.bounds.origin
+
             self.outlineView.reloadData()
             if self.currentViewMode == .icons || self.currentViewMode == .windowsList {
                 self.collectionView?.reloadData()
             } else if self.currentViewMode == .columns {
                 self.browserView?.loadColumnZero()
+            }
+            
+            // Restore selection if any
+            if !selectedURLs.isEmpty {
+                if self.currentViewMode == .list {
+                    var selectedRowIndexes = IndexSet()
+                    for row in 0..<self.outlineView.numberOfRows {
+                        if let item = self.outlineView.item(atRow: row) as? FileItem, selectedURLs.contains(item.url) {
+                            selectedRowIndexes.insert(row)
+                        }
+                    }
+                    if !selectedRowIndexes.isEmpty {
+                        self.outlineView.selectRowIndexes(selectedRowIndexes, byExtendingSelection: false)
+                    }
+                } else if self.currentViewMode == .icons || self.currentViewMode == .windowsList, let cv = self.collectionView {
+                    var indexPathsToSelect = Set<IndexPath>()
+                    for (index, item) in items.enumerated() {
+                        if selectedURLs.contains(item.url) {
+                            indexPathsToSelect.insert(IndexPath(item: index, section: 0))
+                        }
+                    }
+                    if !indexPathsToSelect.isEmpty {
+                        cv.selectionIndexPaths = indexPathsToSelect
+                    }
+                }
+            }
+
+            // Restore scroll position
+            if let outlineScroll = outlineScroll, self.currentViewMode == .list {
+                self.scrollView?.contentView.scroll(to: outlineScroll)
+                self.scrollView?.reflectScrolledClipView(self.scrollView.contentView)
+            } else if let collectionScroll = collectionScroll, (self.currentViewMode == .icons || self.currentViewMode == .windowsList) {
+                self.collectionViewScrollView?.contentView.scroll(to: collectionScroll)
+                self.collectionViewScrollView?.reflectScrolledClipView(self.collectionViewScrollView.contentView)
             }
             
             self.autoSizeNameColumn()

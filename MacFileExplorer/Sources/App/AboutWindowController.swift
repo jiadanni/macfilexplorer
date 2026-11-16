@@ -27,7 +27,7 @@ class AboutWindowController: NSWindowController {
     private func setupWindow() {
         guard let window = window else { return }
         
-        window.title = "About MacFileExplorer"
+        window.title = "About \(AppConfig.appName)"
         window.isMovableByWindowBackground = true
         window.center()
         window.isReleasedWhenClosed = false
@@ -77,7 +77,7 @@ class AboutViewController: NSViewController {
         containerView.addSubview(appIconView)
         
         // App Name
-        appNameLabel = NSTextField(labelWithString: "MacFileExplorer")
+        appNameLabel = NSTextField(labelWithString: AppConfig.appName)
         appNameLabel.translatesAutoresizingMaskIntoConstraints = false
         appNameLabel.font = NSFont.systemFont(ofSize: 24, weight: .regular)
         appNameLabel.alignment = .center
@@ -118,7 +118,7 @@ class AboutViewController: NSViewController {
         
         // Copyright
         let currentYear = Calendar.current.component(.year, from: Date())
-        copyrightLabel = NSTextField(labelWithString: "© \(currentYear) MacFileExplorer. All rights reserved.")
+        copyrightLabel = NSTextField(labelWithString: "© \(currentYear) \(AppConfig.appName). All rights reserved.")
         copyrightLabel.translatesAutoresizingMaskIntoConstraints = false
         copyrightLabel.font = NSFont.systemFont(ofSize: 11)
         copyrightLabel.alignment = .center
@@ -232,7 +232,7 @@ class AboutViewController: NSViewController {
     @objc private func showLicense() {
         let alert = NSAlert()
         alert.messageText = "License"
-        alert.informativeText = "MacFileExplorer is released under the MIT License.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files, to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software."
+        alert.informativeText = "\(AppConfig.appName) is released under the MIT License.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files, to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "OK")
         alert.runModal()
@@ -241,7 +241,7 @@ class AboutViewController: NSViewController {
     @objc private func showCredits() {
         let alert = NSAlert()
         alert.messageText = "Credits"
-        alert.informativeText = "MacFileExplorer\n\nDeveloped with ❤️ using Swift and AppKit.\n\nSpecial thanks to the open source community."
+        alert.informativeText = "\(AppConfig.appName)\n\nDeveloped with ❤️ using Swift and AppKit.\n\nSpecial thanks to the open source community."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "OK")
         alert.runModal()

@@ -116,6 +116,7 @@ class StorageAnalyzerEngine {
         var skipPackages: Bool = false
         var minimumSize: Int64 = 0 // Skip items smaller than this
         var maxDepth: Int = AppConfig.Storage.maxRecursionDepth // Prevent unbounded recursion
+        var smallFileAggregationThreshold: Int64 = 64 * 1024 // Files below this are counted in totals but not retained as leaf nodes if threshold > 0
 
         static let `default` = ScanOptions()
     }
@@ -364,9 +365,8 @@ class StorageAnalyzerEngine {
                     continue
                 }
 
-                // Create file item
-                let childFileItem = FileItem(url: fileURL)
-                let childStorageItem = StorageItem(fileItem: childFileItem)
+                // Create storage item using pre-fetched resource values (no duplicate stat)
+                let childStorageItem = StorageItem(url: fileURL, resourceValues: resourceValues)
 
                 // Recurse if directory (with depth check and cycle detection)
                 if childStorageItem.isDirectory {
@@ -381,7 +381,17 @@ class StorageAnalyzerEngine {
                     continue
                 }
 
-                childItems.append(childStorageItem)
+                // For non-directories, if smaller than smallFileAggregationThreshold and we have large collections,
+                // we still account for size and count in totals without retaining a leaf object in RAM.
+                if !childStorageItem.isDirectory && options.smallFileAggregationThreshold > 0 && childStorageItem.totalSize < options.smallFileAggregationThreshold {
+                    // Update parent totals directly without retaining the leaf node
+                    item.addChild(childStorageItem)
+                    if let last = item.children.indices.last {
+                        item.children.remove(at: last)
+                    }
+                } else {
+                    childItems.append(childStorageItem)
+                }
 
                 // Report progress at most every 100 ms (a count-based check re-fired for
                 // every directory entry while the file count sat on a multiple of 100).

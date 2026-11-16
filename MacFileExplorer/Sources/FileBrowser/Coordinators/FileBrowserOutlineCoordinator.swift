@@ -14,12 +14,14 @@ final class FileBrowserOutlineCoordinator: NSObject, NSOutlineViewDataSource, NS
     weak var selectionCoordinator: FileBrowserSelectionCoordinator?
     weak var dragDropHandler: FileBrowserDragDropHandler?
     
+    private var loadingItems = Set<ObjectIdentifier>()
+
     // MARK: - NSOutlineViewDataSource
     
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         let fileItem = item as? FileItem ?? delegate?.rootItem
-        if fileItem?.needsChildLoading == true {
-            fileItem?.loadChildren(showsHiddenFiles: delegate?.showsHiddenFiles ?? false)
+        if let fileItem = fileItem, fileItem.needsChildLoading {
+            triggerAsyncLoad(for: fileItem, in: outlineView)
         }
         return fileItem?.children?.count ?? 0
     }
@@ -30,13 +32,25 @@ final class FileBrowserOutlineCoordinator: NSObject, NSOutlineViewDataSource, NS
     
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         let fileItem = item as? FileItem ?? delegate?.rootItem
-        if fileItem?.needsChildLoading == true {
-            fileItem?.loadChildren(showsHiddenFiles: delegate?.showsHiddenFiles ?? false)
+        if let fileItem = fileItem, fileItem.needsChildLoading {
+            triggerAsyncLoad(for: fileItem, in: outlineView)
         }
         if let child = fileItem?.children?.safe(at: index) {
             return child as Any
         }
         return fileItem as Any
+    }
+
+    private func triggerAsyncLoad(for fileItem: FileItem, in outlineView: NSOutlineView) {
+        let id = ObjectIdentifier(fileItem)
+        guard !loadingItems.contains(id) else { return }
+        loadingItems.insert(id)
+        let showsHidden = delegate?.showsHiddenFiles ?? false
+        Task { @MainActor [weak self, weak outlineView] in
+            await fileItem.loadChildrenAsync(showsHiddenFiles: showsHidden)
+            self?.loadingItems.remove(id)
+            outlineView?.reloadItem(fileItem, reloadChildren: true)
+        }
     }
     
     // MARK: - NSOutlineViewDelegate

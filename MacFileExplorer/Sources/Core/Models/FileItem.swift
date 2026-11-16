@@ -19,7 +19,7 @@ import Cocoa
 ///
 /// **Performance:** Directory contents are loaded on-demand via `loadChildren()`.
 /// The `hasLoadedChildren` flag prevents redundant filesystem queries.
-class FileItem: Hashable {
+class FileItem: Hashable, @unchecked Sendable {
     /// The file system URL for this item.
     let url: URL
 
@@ -36,27 +36,51 @@ class FileItem: Hashable {
     /// Child items if this is a directory. `nil` if not loaded, empty array if directory is empty.
     /// **Thread-safe**: Protected by childrenLock for concurrent access.
     private var _children: [FileItem]?
-    private let childrenLock = NSLock()
+    private let stateLock = NSLock()
 
     var children: [FileItem]? {
         get {
-            childrenLock.lock()
-            defer { childrenLock.unlock() }
+            stateLock.lock()
+            defer { stateLock.unlock() }
             return _children
         }
         set {
-            childrenLock.lock()
-            defer { childrenLock.unlock() }
+            stateLock.lock()
+            defer { stateLock.unlock() }
             _children = newValue
         }
     }
     
     /// Tracks whether we've enumerated children from the filesystem.
     /// An empty `children` array alone is ambiguous (could mean not-loaded or empty directory).
-    private(set) var hasLoadedChildren = false
+    private var _hasLoadedChildren = false
+    var hasLoadedChildren: Bool {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return _hasLoadedChildren
+        }
+        set {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            _hasLoadedChildren = newValue
+        }
+    }
     
     /// File size in bytes. For directories, this is typically 0 unless explicitly calculated.
-    private(set) var size: Int64 = 0
+    private var _size: Int64 = 0
+    var size: Int64 {
+        get {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            return _size
+        }
+        set {
+            stateLock.lock()
+            defer { stateLock.unlock() }
+            _size = newValue
+        }
+    }
     
     /// File modification date from filesystem attributes.
     private(set) var modificationDate: Date?
@@ -73,10 +97,9 @@ class FileItem: Hashable {
     /// expensive Launch Services round-trip and only the Kind column, the sort comparator,
     /// and the info panel need it — not every row on every scroll (P4 in the 2026 review).
     private var _kind: String?
-    private let kindLock = NSLock()
     var kind: String {
-        kindLock.lock()
-        defer { kindLock.unlock() }
+        stateLock.lock()
+        defer { stateLock.unlock() }
         if let cached = _kind { return cached }
         let resolved: String
         if isDirectory {
@@ -96,27 +119,46 @@ class FileItem: Hashable {
     /// POSIX permissions string (e.g., "755"). Lazily loaded — info-panel only.
     private var _permissions: String?
     var permissions: String {
-        if let cached = _permissions { return cached }
+        stateLock.lock()
+        if let cached = _permissions {
+            stateLock.unlock()
+            return cached
+        }
+        stateLock.unlock()
         loadOwnerAndPermissions()
+        stateLock.lock()
+        defer { stateLock.unlock() }
         return _permissions ?? ""
     }
 
     /// File owner's account name. Lazily loaded — info-panel only.
     private var _owner: String?
     var owner: String {
-        if let cached = _owner { return cached }
+        stateLock.lock()
+        if let cached = _owner {
+            stateLock.unlock()
+            return cached
+        }
+        stateLock.unlock()
         loadOwnerAndPermissions()
+        stateLock.lock()
+        defer { stateLock.unlock() }
         return _owner ?? ""
     }
 
     private func loadOwnerAndPermissions() {
         let attributes = (try? FileManager.default.attributesOfItem(atPath: url.path)) ?? [:]
-        _owner = attributes[.ownerAccountName] as? String ?? ""
+        let ownerName = attributes[.ownerAccountName] as? String ?? ""
+        let perms: String
         if let posix = attributes[.posixPermissions] as? NSNumber {
-            _permissions = String(format: "%o", posix.intValue)
+            perms = String(format: "%o", posix.intValue)
         } else {
-            _permissions = ""
+            perms = ""
         }
+        stateLock.lock()
+        _owner = ownerName
+        _permissions = perms
+        stateLock.unlock()
     }
     
     /// macOS Finder tags associated with this file.
@@ -166,7 +208,7 @@ class FileItem: Hashable {
             .isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .contentTypeKey, .tagNamesKey,
             .fileSizeKey, .contentModificationDateKey, .creationDateKey,
         ]) {
-            self.size = Int64(resourceValues.fileSize ?? 0)
+            self._size = Int64(resourceValues.fileSize ?? 0)
             self.modificationDate = resourceValues.contentModificationDate
             self.creationDate = resourceValues.creationDate
 
@@ -223,6 +265,41 @@ class FileItem: Hashable {
             }
         }
         
+        self.isDirectory = detectedAsDirectory
+        self.isPackage = detectedAsPackage
+        self.isHidden = name.hasPrefix(".")
+
+        if isDirectory {
+            self.fileType = "Folder"
+            children = []
+        } else {
+            self.fileType = url.pathExtension.uppercased()
+        }
+    }
+
+    /// Fast initializer when URLResourceValues have already been prefetched during directory enumeration.
+    init(url: URL, resourceValues: URLResourceValues) {
+        self.url = url
+        self.name = url.lastPathComponent
+        self._size = Int64(resourceValues.fileSize ?? 0)
+        self.modificationDate = resourceValues.contentModificationDate
+        self.creationDate = resourceValues.creationDate
+
+        var detectedAsDirectory = resourceValues.isDirectory ?? false
+        let detectedAsPackage = resourceValues.isPackage ?? false
+
+        if let contentType = resourceValues.contentType, contentType.conforms(to: .folder) {
+            detectedAsDirectory = true
+        }
+
+        if detectedAsPackage, resourceValues.isDirectory != true {
+            detectedAsDirectory = false
+        }
+
+        if let tagNames = resourceValues.tagNames {
+            self.tags = tagNames
+        }
+
         self.isDirectory = detectedAsDirectory
         self.isPackage = detectedAsPackage
         self.isHidden = name.hasPrefix(".")
@@ -440,6 +517,16 @@ class FileItem: Hashable {
             children = []
             return false
         }
+    }
+
+    /// Asynchronously loads children on a background cooperative thread, avoiding main-thread stalls.
+    @discardableResult
+    func loadChildrenAsync(showsHiddenFiles: Bool = false) async -> Bool {
+        guard isDirectory else { return false }
+        return await Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return false }
+            return self.loadChildren(showsHiddenFiles: showsHiddenFiles)
+        }.value
     }
 
     /// Case-insensitive name sort that extracts each name once instead of re-deriving

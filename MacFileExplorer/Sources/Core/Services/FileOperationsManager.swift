@@ -197,6 +197,9 @@ final class FileOperationsManager {
             let fileManager = FileManager.default
             var totalSize: Int64 = 0
             let startTime = Date()
+            var createdURLs: [URL] = []
+            var movedPairs: [(from: URL, to: URL)] = []
+            var trashedRestorations: [(trashedURL: URL, originalURL: URL)] = []
             
             for (index, sourceURL) in items.enumerated() {
                 let targetURL = destination?.appendingPathComponent(sourceURL.lastPathComponent)
@@ -215,7 +218,11 @@ final class FileOperationsManager {
                     }
                     
                     do {
-                        try fileManager.trashItem(at: sourceURL, resultingItemURL: nil)
+                        var resultingURL: NSURL?
+                        try fileManager.trashItem(at: sourceURL, resultingItemURL: &resultingURL)
+                        if let trashed = resultingURL as URL? {
+                            trashedRestorations.append((trashedURL: trashed, originalURL: sourceURL))
+                        }
                     } catch {
                         await MainActor.run {
                             self.delegate?.fileOperationsManager(self, didRequestPresentError: "Failed to move '\(sourceURL.lastPathComponent)' to Trash: \(error.localizedDescription)")
@@ -263,10 +270,12 @@ final class FileOperationsManager {
                                 try fileManager.copyItem(at: sourceURL, to: finalURL)
                                 operationSucceeded = true
                                 totalSize += operationSize
+                                createdURLs.append(finalURL)
                             } else { // .move
                                 try fileManager.moveItem(at: sourceURL, to: finalURL)
                                 operationSucceeded = true
                                 totalSize += operationSize
+                                movedPairs.append((from: sourceURL, to: finalURL))
                             }
                         } catch CocoaError.fileWriteFileExists where autoRename && attemptCount < maxAttempts - 1 {
                             // Atomic error: file exists and auto-rename is enabled, try with new name
@@ -297,8 +306,39 @@ final class FileOperationsManager {
             
             // Finalize
             OperationMetricsManager.append(type: operation.rawValue, bytes: totalSize, files: items.count, start: startTime, end: Date())
+            let undoCreated = createdURLs
+            let undoMoved = movedPairs
+            let undoTrashed = trashedRestorations
             await MainActor.run {
                 progressVC?.dismiss(nil)
+
+                // Register with UndoManager if available
+                if let undoManager = self.delegate?.window?.undoManager {
+                    switch operation {
+                    case .copy:
+                        if !undoCreated.isEmpty {
+                            undoManager.registerUndo(withTarget: self) { _ in
+                                FileOperationService.undo(.copy(createdURLs: undoCreated))
+                            }
+                            undoManager.setActionName("Copy")
+                        }
+                    case .move:
+                        if !undoMoved.isEmpty {
+                            undoManager.registerUndo(withTarget: self) { _ in
+                                FileOperationService.undo(.move(pairs: undoMoved))
+                            }
+                            undoManager.setActionName("Move")
+                        }
+                    case .delete:
+                        if !undoTrashed.isEmpty {
+                            undoManager.registerUndo(withTarget: self) { _ in
+                                FileOperationService.undo(.trash(restorations: undoTrashed))
+                            }
+                            undoManager.setActionName("Move to Trash")
+                        }
+                    }
+                }
+
                 self.delegate?.fileOperationsManagerDidRequestRefresh(self)
                 if operation == .move, let sourcePane = sourcePane {
                     self.delegate?.fileOperationsManagerDidRequestRefreshSource(self, sourcePane: sourcePane)

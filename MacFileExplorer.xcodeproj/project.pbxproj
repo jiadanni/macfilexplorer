@@ -130,6 +130,7 @@
 		EF1AF9AC679E55987714349E /* ChromeViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D6CFD21D10BCE6233E4A5E9 /* ChromeViews.swift */; };
 		EFA8CDAAEF2E685A3DA0B208 /* FileBrowserZoomCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A05903544F0D31564E1CA1F8 /* FileBrowserZoomCoordinator.swift */; };
 		F0B10C20D30E40F50A60B70D /* FileOperationsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0B10C20D30E40F50A60B70C /* FileOperationsManager.swift */; };
+		F0B10C20D30E40F50A60B70E /* FileOperationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0B10C20D30E40F50A60B70F /* FileOperationService.swift */; };
 		F2F1F3B120814DC8BD4B145A /* StorageOverviewWidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABBBCC2BFE824B9CB573D557 /* StorageOverviewWidgetView.swift */; };
 		F7F8B9AF1DDC9B26C5EC7B75 /* FavoritesViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F5F16F04A2BB42D6771DDDB /* FavoritesViewController.swift */; };
 		F9FFEF95DD2049FABE8B6569 /* StorageItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D68A94874EBC4DC39B2A3061 /* StorageItem.swift */; };
@@ -266,6 +267,7 @@
 		E2E0F3CDA206AA06DDA73C6D /* ToolbarSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings/ToolbarSettingsViewController.swift; sourceTree = "<group>"; };
 		EAC66049370B0803F21D93D6 /* FileBrowserViewController+ContextMenuShim.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "FileBrowserViewController+ContextMenuShim.swift"; path = "FileBrowser/Extensions/FileBrowserViewController+ContextMenuShim.swift"; sourceTree = "<group>"; };
 		F0B10C20D30E40F50A60B70C /* FileOperationsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/Services/FileOperationsManager.swift; sourceTree = "<group>"; };
+		F0B10C20D30E40F50A60B70F /* FileOperationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/Services/FileOperationService.swift; sourceTree = "<group>"; };
 		F10C67119FFA854FFDD15227 /* FileBrowserCollectionCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FileBrowserCollectionCoordinator.swift; path = FileBrowser/Coordinators/FileBrowserCollectionCoordinator.swift; sourceTree = "<group>"; };
 		F1BABEAB45538AC5CA749C92 /* FileBrowserInteractionCoordinator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FileBrowserInteractionCoordinator.swift; path = FileBrowser/Coordinators/FileBrowserInteractionCoordinator.swift; sourceTree = "<group>"; };
 		F3A5343017034A91D5DAA036 /* ColorManaging.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ColorManaging.swift; path = Core/Services/ColorManaging.swift; sourceTree = "<group>"; };
@@ -368,6 +370,7 @@
 				AA0000180000000000000001 /* FileSystemMonitor.swift */,
 				FB1A2B3C4D5E6F708192A1B4 /* FileBrowserDataSource.swift */,
 				F0B10C20D30E40F50A60B70C /* FileOperationsManager.swift */,
+				F0B10C20D30E40F50A60B70F /* FileOperationService.swift */,
 				NAV0001000200030004000500 /* NavigationManager.swift */,
 				65E9B8A3D560CC7CD32E7587 /* PreviewPaneViewController.swift */,
 				D25571C2C8395C0D079C08C7 /* PermissionsManager.swift */,
@@ -628,6 +631,7 @@
 				9FFFEEEEDDCCBBAA99887766 /* FileBrowserSelectionManager.swift in Sources */,
 				FB1A2B3C4D5E6F708192A1B5 /* FileBrowserDataSource.swift in Sources */,
 				F0B10C20D30E40F50A60B70D /* FileOperationsManager.swift in Sources */,
+				F0B10C20D30E40F50A60B70E /* FileOperationService.swift in Sources */,
 				NAV0001000200030004000501 /* NavigationManager.swift in Sources */,
 				HID0001000200030004000501 /* HiddenFilesVisibilityCoordinator.swift in Sources */,
 				ARR0001000200030004000501 /* Array+Safe.swift in Sources */,

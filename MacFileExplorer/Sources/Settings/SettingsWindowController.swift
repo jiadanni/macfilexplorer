@@ -249,7 +249,7 @@ class SettingsWindowController: NSWindowController, SettingsChangeDelegate {
         let savePanel = NSSavePanel()
         savePanel.title = "Export Settings"
         savePanel.message = "Choose a location to save your settings"
-        savePanel.nameFieldStringValue = "MacFileExplorer-Settings.json"
+        savePanel.nameFieldStringValue = AppConfig.settingsExportFileName
         savePanel.allowedContentTypes = [.json]
         savePanel.canCreateDirectories = true
 

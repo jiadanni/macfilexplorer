@@ -9,7 +9,13 @@ import Foundation
 
 /// Represents a file or folder in the storage analysis tree
 class StorageItem {
-    let fileItem: FileItem
+    private var _fileItem: FileItem?
+    var fileItem: FileItem {
+        if let item = _fileItem { return item }
+        let item = FileItem(url: url)
+        _fileItem = item
+        return item
+    }
     let url: URL
     let name: String
     let isDirectory: Bool
@@ -45,7 +51,7 @@ class StorageItem {
     var isScanned: Bool = false
 
     init(fileItem: FileItem) {
-        self.fileItem = fileItem
+        self._fileItem = fileItem
         self.url = fileItem.url
         self.name = fileItem.name
         self.isDirectory = fileItem.isDirectory
@@ -55,6 +61,22 @@ class StorageItem {
         self.folderCount = 0
         self.category = StorageCategory.categorize(fileItem: fileItem)
         self.modificationDate = fileItem.modificationDate
+    }
+
+    /// Fast, lightweight initializer using prefetched URLResourceValues.
+    init(url: URL, resourceValues: URLResourceValues) {
+        self._fileItem = nil
+        self.url = url
+        self.name = url.lastPathComponent
+        let isDir = resourceValues.isDirectory ?? false
+        self.isDirectory = isDir
+        let size = isDir ? 0 : Int64(resourceValues.fileSize ?? 0)
+        self.ownSize = size
+        self.totalSize = size
+        self.fileCount = isDir ? 0 : 1
+        self.folderCount = 0
+        self.category = StorageCategory.categorize(url: url, isDirectory: isDir)
+        self.modificationDate = resourceValues.contentModificationDate
     }
 
     /// Convenience initializer for direct URL
