@@ -9,17 +9,17 @@
 # Basic prompt (simple, fast). The integration script appends the end-of-prompt marker.
 PROMPT='%F{green}%n@%m%f:%F{blue}%~%f$ '
 
-# Common aliases
-alias python="python3"
-alias pip="pip3"
-alias vi="vim"
+# Common aliases (uncomment any you want to enable)
+# alias python="python3"
+# alias pip="pip3"
+# alias vi="vim"
 alias ll="ls -la"
 alias la="ls -A"
 
-# History settings
-HISTFILE=~/.zsh_history
-HISTSIZE=1000
-SAVEHIST=1000
+# History settings (stored in the app's support directory so user ~/.zsh_history is untouched)
+HISTFILE="${ZDOTDIR:-$HOME/Library/Application Support/MacFileExplorer/terminal}/.zsh_history"
+HISTSIZE=10000
+SAVEHIST=10000
 setopt SHARE_HISTORY
 
 # PATH is inherited from parent process - add extras here if needed
