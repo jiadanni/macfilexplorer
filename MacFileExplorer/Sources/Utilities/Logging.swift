@@ -1,19 +1,39 @@
 import Foundation
+import os
 
-/// Simple debug logger that is compiled out in release builds.
-func debugLog(_ items: Any..., separator: String = " ", terminator: String = "\n") {
+extension Logger {
+    private static let subsystem = Bundle.main.bundleIdentifier ?? "com.macfileexplorer"
+    static let general = Logger(subsystem: subsystem, category: "general")
+    static let fileOperations = Logger(subsystem: subsystem, category: "fileOperations")
+    static let storage = Logger(subsystem: subsystem, category: "storage")
+    static let terminal = Logger(subsystem: subsystem, category: "terminal")
+}
+
+/// Simple debug logger that avoids argument evaluation in release builds.
 #if DEBUG
+func debugLog(_ message: @autoclosure () -> Any, separator: String = " ", terminator: String = "\n") {
+    let msg = "\(message())"
+    print("DEBUG: \(sanitizeLogMessage(msg))", terminator: terminator)
+}
+
+func debugLog(_ items: Any..., separator: String = " ", terminator: String = "\n") {
     let message = items.map { "\($0)" }.joined(separator: separator)
     print("DEBUG: \(sanitizeLogMessage(message))", terminator: terminator)
-#endif
 }
+#else
+func debugLog(_ message: @autoclosure () -> Any, separator: String = " ", terminator: String = "\n") {
+}
+
+func debugLog(_ items: Any..., separator: String = " ", terminator: String = "\n") {
+}
+#endif
 
 func sanitizePath(_ path: String) -> String {
     let home = NSHomeDirectory()
     return path.replacingOccurrences(of: home, with: "~")
 }
 
-private func sanitizeLogMessage(_ message: String) -> String {
+func sanitizeLogMessage(_ message: String) -> String {
     sanitizePath(message)
 }
 

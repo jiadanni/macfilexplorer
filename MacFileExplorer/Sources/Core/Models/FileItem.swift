@@ -318,6 +318,19 @@ class FileItem: Hashable, @unchecked Sendable {
     /// Override this in tests to provide a mock implementation.
     static var permissionsManager: PermissionsManaging = PermissionsManager.shared
 
+    /// Standard keys prefetched during directory enumeration to populate FileItem instances in one pass.
+    static let prefetchKeys: [URLResourceKey] = [
+        .isDirectoryKey,
+        .isPackageKey,
+        .isSymbolicLinkKey,
+        .contentTypeKey,
+        .fileSizeKey,
+        .contentModificationDateKey,
+        .creationDateKey,
+        .tagNamesKey,
+        .isHiddenKey
+    ]
+
     /// Shared date formatter for consistent and performant date string generation.
     /// Initializing DateFormatter is expensive, so we use a static instance.
     private static let dateFormatter: DateFormatter = {
@@ -327,11 +340,20 @@ class FileItem: Hashable, @unchecked Sendable {
         return formatter
     }()
 
+    private static let byteCountFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useBytes, .useKB, .useMB, .useGB, .useTB]
+        return formatter
+    }()
+
     // MARK: - Public Methods
 
     @discardableResult
     func loadChildren(showsHiddenFiles: Bool = false,
                       recursive: Bool = false,
+                      nameFilter: String? = nil,
+                      maxResults: Int = 10000,
                       isCancelled: (() -> Bool)? = nil,
                       errorHandler: ((String) -> Void)? = nil) -> Bool {
         guard isDirectory else { return false }
@@ -343,7 +365,9 @@ class FileItem: Hashable, @unchecked Sendable {
         }
 
         // Ensure security-scoped access for sandboxed builds when folder is already granted.
-        _ = FileItem.permissionsManager.ensureAccess(for: url)
+        if PermissionsManager.shared.isSandboxed() {
+            _ = FileItem.permissionsManager.ensureAccess(for: url)
+        }
 
         let fileManager = FileManager.default
         let resolvedURL = url.resolvingSymlinksInPath()
@@ -353,7 +377,6 @@ class FileItem: Hashable, @unchecked Sendable {
         debugLog("📂 loadChildren called for: \(url.path)")
         debugLog("   resolvedURL: \(resolvedURL.path)")
         debugLog("   showsHiddenFiles: \(showsHiddenFiles)")
-        debugLog("   isReadable: \(fileManager.isReadableFile(atPath: resolvedURL.path))")
 
         // Special handling for root directory "/" to avoid permission dialogs
         if resolvedURL.path == "/" {
@@ -411,17 +434,26 @@ class FileItem: Hashable, @unchecked Sendable {
                 options.insert(.skipsHiddenFiles)
             }
 
+            let prefetchKeySet = Set(FileItem.prefetchKeys)
+
             if recursive {
                 options.insert(.skipsPackageDescendants)
-                let enumerator = fileManager.enumerator(at: resolvedURL, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isReadableKey], options: options)
-                var urls: [URL] = []
+                let enumerator = fileManager.enumerator(
+                    at: resolvedURL,
+                    includingPropertiesForKeys: FileItem.prefetchKeys,
+                    options: options
+                )
+                var items: [FileItem] = []
                 var seen = 0
+                let filter = nameFilter?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let hasFilter = !(filter?.isEmpty ?? true)
+                let limit = maxResults > 0 ? maxResults : 10000
+
                 while let fileURL = enumerator?.nextObject() as? URL {
                     seen += 1
                     if seen % AppConfig.Search.cancellationCheckInterval == 0, isCancelled?() == true {
                         debugLog("   ⏹ recursive load cancelled after \(seen) entries")
-                        // Return what we have so a superseding search can take over cleanly.
-                        children = urls.map { FileItem(url: $0) }
+                        children = items
                         didLoadChildren = true
                         return true
                     }
@@ -437,31 +469,44 @@ class FileItem: Hashable, @unchecked Sendable {
                         continue
                     }
 
-                    urls.append(fileURL)
+                    if hasFilter, let filter = filter, !lastComponent.localizedCaseInsensitiveContains(filter) {
+                        continue
+                    }
+
+                    if let values = try? fileURL.resourceValues(forKeys: prefetchKeySet) {
+                        items.append(FileItem(url: fileURL, resourceValues: values))
+                    } else {
+                        items.append(FileItem(url: fileURL))
+                    }
+
+                    if items.count >= limit {
+                        debugLog("   ⚠️ Recursive load reached result limit of \(limit)")
+                        break
+                    }
                 }
-                children = urls.map { FileItem(url: $0) }
+                children = items
                 didLoadChildren = true
                 return true
             }
 
-
             // Try to get contents - for cloud storage like Google Drive, this might need special handling
             let urls = try fileManager.contentsOfDirectory(
                 at: resolvedURL,
-                includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isReadableKey],
+                includingPropertiesForKeys: FileItem.prefetchKeys,
                 options: options
             )
 
             debugLog("   ✅ Got \(urls.count) items from contentsOfDirectory")
-            for (index, fileURL) in urls.prefix(5).enumerated() {
-                debugLog("      [\(index)] \(fileURL.lastPathComponent)")
-            }
-            if urls.count > 5 {
-                debugLog("      ... and \(urls.count - 5) more")
-            }
 
             // Use non-localized comparison during initialization to avoid ICU crashes
-            children = FileItem.sortedByName(urls).map { FileItem(url: $0) }
+            let sortedURLs = FileItem.sortedByName(urls)
+            children = sortedURLs.map { fileURL in
+                if let values = try? fileURL.resourceValues(forKeys: prefetchKeySet) {
+                    return FileItem(url: fileURL, resourceValues: values)
+                } else {
+                    return FileItem(url: fileURL)
+                }
+            }
 
             // Only initialize children array for subdirectories, don't recursively load
             children?.forEach { child in
@@ -542,8 +587,15 @@ class FileItem: Hashable, @unchecked Sendable {
             ?? enumeratorChildren(fileManager: fileManager, at: resolvedURL, showsHiddenFiles: showsHiddenFiles)
 
         guard let foundURLs = urls else { return nil }
+        let prefetchKeySet = Set(FileItem.prefetchKeys)
         let items = foundURLs.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            .map { FileItem(url: $0) }
+            .map { url in
+                if let values = try? url.resourceValues(forKeys: prefetchKeySet) {
+                    return FileItem(url: url, resourceValues: values)
+                } else {
+                    return FileItem(url: url)
+                }
+            }
 
         items.forEach { child in
             if child.isDirectory && child.children == nil {
@@ -554,7 +606,7 @@ class FileItem: Hashable, @unchecked Sendable {
     }
 
     private func enumeratorChildren(fileManager: FileManager, at baseURL: URL, showsHiddenFiles: Bool) -> [URL]? {
-        guard let enumerator = fileManager.enumerator(at: baseURL, includingPropertiesForKeys: [.isDirectoryKey], options: showsHiddenFiles ? [] : [.skipsHiddenFiles]) else {
+        guard let enumerator = fileManager.enumerator(at: baseURL, includingPropertiesForKeys: FileItem.prefetchKeys, options: showsHiddenFiles ? [] : [.skipsHiddenFiles]) else {
             return nil
         }
 
@@ -656,14 +708,12 @@ class FileItem: Hashable, @unchecked Sendable {
 
     var sizeString: String {
         if isDirectory {
-            // Check if user has enabled folder size calculation
-            let showFolderSizes = SettingsStore.shared.showFolderSizes
-            if showFolderSizes && size > 0 {
-                return FileBrowserActionHelper.formatFileSize(size)
+            if size > 0 {
+                return Self.byteCountFormatter.string(fromByteCount: size)
             }
             return "--"
         }
-        return FileBrowserActionHelper.formatFileSize(size)
+        return Self.byteCountFormatter.string(fromByteCount: size)
     }
 
     var formattedDate: String {

@@ -2,7 +2,8 @@ import Cocoa
 
 /// Dedicated handler to manage state changes from SettingsStore, HiddenFiles, and Preview Pane.
 /// This reduces the protocol surface of FileBrowserViewController.
-final class FileBrowserStateHandler: NSObject, SettingsStoreDelegate, @preconcurrency HiddenFilesVisibilityDelegate, FileBrowserPreviewPaneObserver {
+@MainActor
+final class FileBrowserStateHandler: NSObject, @preconcurrency SettingsStoreDelegate, @preconcurrency HiddenFilesVisibilityDelegate, @preconcurrency FileBrowserPreviewPaneObserver {
     
     private weak var viewController: FileBrowserViewController?
     

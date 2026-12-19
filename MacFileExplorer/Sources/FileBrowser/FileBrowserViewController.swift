@@ -25,30 +25,13 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
         case idle, preparing, creatingBrowser, ready, failed
     }
 
-    private var _browserSetupState: BrowserSetupState = .idle
-    private let browserLock = NSLock()
-
-    private var browserSetupState: BrowserSetupState {
-        get {
-            browserLock.lock()
-            defer { browserLock.unlock() }
-            return _browserSetupState
-        }
-        set {
-            browserLock.lock()
-            _browserSetupState = newValue
-            browserLock.unlock()
-#if DEBUG
-            debugLog("DEBUG: browserSetupState -> \(newValue)")
-#endif
-        }
-    }
+    private var browserSetupState: BrowserSetupState = .idle
+    private var hasUserResizedNameColumn = false
+    private var lastNavigatedDirectory: URL?
 
     private func transitionBrowserState(from: BrowserSetupState, to: BrowserSetupState) -> Bool {
-        browserLock.lock()
-        defer { browserLock.unlock() }
-        guard _browserSetupState == from else { return false }
-        _browserSetupState = to
+        guard browserSetupState == from else { return false }
+        browserSetupState = to
 #if DEBUG
         debugLog("DEBUG: browserSetupState -> \(to) (transitioned)")
 #endif
@@ -249,10 +232,25 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
         
         // Register as delegate
         settings.addDelegate(stateHandler)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleColumnDidResize(_:)),
+            name: NSTableView.columnDidResizeNotification,
+            object: outlineView
+        )
     }
 
     deinit {
         settings.removeDelegate(stateHandler)
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleColumnDidResize(_ notification: Notification) {
+        if let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
+           column.identifier.rawValue == AppConfig.ColumnID.name {
+            hasUserResizedNameColumn = true
+        }
     }
 
     override func loadView() {
@@ -480,7 +478,7 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
         hiddenFilesCoordinator.toggleVisibility()
     }
     func showsHiddenFilesState() -> Bool {
-        return showsHiddenFiles
+        return isShowingHiddenFiles()
     }
 
     func isShowingHiddenFiles() -> Bool {
@@ -564,7 +562,8 @@ extension FileBrowserViewController {
     /// Resizes the Name column to fit the widest filename in the current directory,
     /// including the file icon and outline indentation, so nothing is clipped on load.
     func autoSizeNameColumn() {
-        guard currentViewMode == .list,
+        guard !hasUserResizedNameColumn,
+              currentViewMode == .list,
               let nameColumn = outlineView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(AppConfig.ColumnID.name))
         else { return }
 
@@ -670,7 +669,12 @@ extension FileBrowserViewController: FileBrowserDataSourceDelegate {
                 self.collectionViewScrollView?.reflectScrolledClipView(self.collectionViewScrollView.contentView)
             }
             
-            self.autoSizeNameColumn()
+            let isNewDirectory = self.lastNavigatedDirectory != dataSource.currentDirectory
+            self.lastNavigatedDirectory = dataSource.currentDirectory
+
+            if isNewDirectory && !self.hasUserResizedNameColumn {
+                self.autoSizeNameColumn()
+            }
             
             self.delegate?.directoryDidChange(self, to: dataSource.currentDirectory.path)
             self.selectionCoordinator.updateStatusBar()

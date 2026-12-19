@@ -71,6 +71,7 @@ class TerminalViewController: NSViewController {
     /// or a wedged foreground program), so the panel never goes permanently dark.
     private var suppressionTimeoutTask: Task<Void, Never>?
     private let suppressionTimeout: Duration = .seconds(2)
+    private let ptyWriteQueue = DispatchQueue(label: "com.macfileexplorer.terminal.write")
 
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 200))
@@ -313,7 +314,7 @@ class TerminalViewController: NSViewController {
         let handle = FileHandle(fileDescriptor: masterFD, closeOnDealloc: false)
         masterHandle = handle
 
-        let stream = AsyncStream<Data> { [weak self] continuation in
+        let stream = AsyncStream<Data>(bufferingPolicy: .bufferingNewest(500)) { [weak self] continuation in
             Task { @MainActor [weak self] in
                 self?.outputContinuation = continuation
             }
@@ -344,6 +345,12 @@ class TerminalViewController: NSViewController {
             for await data in stream {
                 if Task.isCancelled { break }
                 pending.append(contentsOf: data)
+
+                // Coalesce rapid reads: yield small pause if more data might be immediately available
+                if pending.count < 16384 {
+                    try? await Task.sleep(nanoseconds: 8_000_000) // ~8ms debounce
+                }
+
                 let output = TerminalViewController.takeDecodableUTF8(from: &pending)
                 guard !output.isEmpty else { continue }
                 guard let self else { break }
@@ -794,23 +801,25 @@ class TerminalViewController: NSViewController {
     private func writeToShell(_ text: String) {
         guard masterFD >= 0, let data = text.data(using: .utf8) else { return }
         let fd = masterFD
-        data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var offset = 0
-            var retries = 0
-            // The master is non-blocking: handle partial writes and a full PTY buffer
-            // instead of silently dropping the rest of the input.
-            while offset < raw.count {
-                let written = write(fd, base.advanced(by: offset), raw.count - offset)
-                if written > 0 {
-                    offset += written
-                    retries = 0
-                } else if written < 0, errno == EINTR || errno == EAGAIN, retries < 200 {
-                    retries += 1
-                    usleep(1000)
-                } else {
-                    debugLog("[Terminal] write to PTY failed: \(String(cString: strerror(errno)))")
-                    break
+        ptyWriteQueue.async {
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var offset = 0
+                var retries = 0
+                // The master is non-blocking: handle partial writes and a full PTY buffer
+                // instead of silently dropping the rest of the input.
+                while offset < raw.count {
+                    let written = write(fd, base.advanced(by: offset), raw.count - offset)
+                    if written > 0 {
+                        offset += written
+                        retries = 0
+                    } else if written < 0, (errno == EINTR || errno == EAGAIN), retries < 200 {
+                        retries += 1
+                        usleep(1000)
+                    } else {
+                        debugLog("[Terminal] write to PTY failed: \(String(cString: strerror(errno)))")
+                        break
+                    }
                 }
             }
         }
@@ -822,8 +831,11 @@ class TerminalViewController: NSViewController {
         let text = textView.string as NSString
         let end = min(promptLocation, text.length)
         guard end > 0 else { return false }
-        let head = text.substring(to: end)
-        return Self.looksLikeSecretPrompt(head.components(separatedBy: "\n").last ?? head)
+        let searchRange = NSRange(location: 0, length: end)
+        let nlRange = text.rangeOfCharacter(from: .newlines, options: .backwards, range: searchRange)
+        let lastLineStart = nlRange.location == NSNotFound ? 0 : nlRange.location + 1
+        let lastLine = text.substring(with: NSRange(location: lastLineStart, length: end - lastLineStart))
+        return Self.looksLikeSecretPrompt(lastLine)
     }
 
     /// Heuristic for lines such as `[sudo] password for me:` or `Enter passphrase:`.

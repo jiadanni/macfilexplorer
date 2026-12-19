@@ -117,7 +117,15 @@ class FileBrowserDataSource {
     private func loadData(isSearch: Bool) {
         let url = currentDirectory
         let showsHidden = showsHiddenFiles
-        
+
+        isUpdatingSilently = true
+        applyStoredSortPreferences()
+        isUpdatingSilently = false
+
+        let currentSortColumn = self.sortColumn
+        let currentSortAscending = self.sortAscending
+        let currentSearchFilter = isSearch ? self.searchFilter : nil
+
         // Cancel any previous load and bump generation atomically
         loadTask?.cancel()
         currentLoadCancelledFlag.wrappedValue = true
@@ -133,11 +141,12 @@ class FileBrowserDataSource {
                 let success = item.loadChildren(
                     showsHiddenFiles: showsHidden,
                     recursive: isSearch,
+                    nameFilter: currentSearchFilter,
                     isCancelled: { cancelledFlag.wrappedValue }
                 ) { errorMsg in
                     errorToReport = NSError(domain: "FileBrowserDataSource", code: -1, userInfo: [NSLocalizedDescriptionKey: errorMsg])
                 }
-                
+
                 if !success && errorToReport == nil {
                     let exists = FileManager.default.fileExists(atPath: url.path)
                     let message = exists
@@ -145,13 +154,18 @@ class FileBrowserDataSource {
                         : "The folder '\(url.lastPathComponent)' could not be found or is unavailable."
                     errorToReport = NSError(domain: "FileBrowserDataSource", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
                 }
-                
+
+                if var children = item.children {
+                    Self.sortItemsList(&children, by: currentSortColumn, ascending: currentSortAscending)
+                    item.children = children
+                }
+
                 return (item, errorToReport)
             }.value
-            
+
             if Task.isCancelled { return }
             guard self.isCurrentLoad(generation) else { return }
-            
+
             let (item, error) = result
             if let error = error {
                 self.delegate?.dataSource(self, didFailToLoad: error)
@@ -161,11 +175,9 @@ class FileBrowserDataSource {
             self.rootItem = item
             self.unfilteredItems = item.children ?? []
 
-            isUpdatingSilently = true
-            self.applyStoredSortPreferences()
-            isUpdatingSilently = false
-
-            self.sortItems() // This will call applySearchFilter and notify delegate ONCE
+            // Since background task already sorted using currentSortColumn/Ascending,
+            // we just apply filter and notify delegate once.
+            self.applySearchFilter()
         }
     }
     
@@ -197,7 +209,7 @@ class FileBrowserDataSource {
 
     /// Strict weak ordering that sorts items without a date last in both directions
     /// (returning `false` whenever a date was missing made the comparator inconsistent).
-    private static func isOrdered(_ lhs: Date?, before rhs: Date?, ascending: Bool) -> Bool {
+    nonisolated private static func isOrdered(_ lhs: Date?, before rhs: Date?, ascending: Bool) -> Bool {
         switch (lhs, rhs) {
         case let (a?, b?): return ascending ? a < b : a > b
         case (_?, nil): return true
@@ -205,7 +217,7 @@ class FileBrowserDataSource {
         }
     }
 
-    private func compareItems(_ item1: FileItem, _ item2: FileItem) -> Bool {
+    nonisolated static func compareItems(_ item1: FileItem, _ item2: FileItem, sortColumn: String, sortAscending: Bool) -> Bool {
         switch sortColumn {
         case AppConfig.ColumnID.name:
             let result = item1.name.safeLocalizedCompare(item2.name)
@@ -224,32 +236,29 @@ class FileBrowserDataSource {
         }
     }
 
+    nonisolated static func sortItemsList(_ items: inout [FileItem], by sortColumn: String, ascending: Bool) {
+        if sortColumn == AppConfig.ColumnID.type {
+            for item in items {
+                _ = item.kind
+            }
+        }
+        items.sort { compareItems($0, $1, sortColumn: sortColumn, sortAscending: ascending) }
+
+        for item in items {
+            if item.isDirectory, var subChildren = item.children {
+                sortItemsList(&subChildren, by: sortColumn, ascending: ascending)
+                item.children = subChildren
+            }
+        }
+    }
+
     private func sortItems() {
         measureTime("DataSource: sortItems") {
-            unfilteredItems.sort { compareItems($0, $1) }
-            
-            // Recursive sort subfolders (these are shared between lists)
-            unfilteredItems.forEach {
-                if $0.isDirectory, var subChildren = $0.children {
-                    sortChildren(&subChildren)
-                     $0.children = subChildren
-                }
-            }
+            Self.sortItemsList(&unfilteredItems, by: sortColumn, ascending: sortAscending)
         }
-        
+
         // Re-apply filter since source order changed
         applySearchFilter()
-    }
-    
-    private func sortChildren(_ children: inout [FileItem]) {
-        children.sort { compareItems($0, $1) }
-
-        children.forEach {
-            if $0.isDirectory, var subChildren = $0.children {
-                sortChildren(&subChildren)
-                $0.children = subChildren
-            }
-        }
     }
     
     private func applySearchFilter() {

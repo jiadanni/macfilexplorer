@@ -6,8 +6,9 @@
 //
 
 import Cocoa
+import Quartz
 
-class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControllerDelegate {
+class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControllerDelegate, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
 
     weak var delegate: SplitPaneViewControllerDelegate?
 
@@ -25,6 +26,7 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
     private var engine: StorageAnalyzerEngine!
     private var rootURL: URL?
     private var rootItem: StorageItem?
+    private var quickLookURLs: [URL] = []
 
     private var progressViewController: StorageProgressViewController?
     private var progressSheet: NSWindow?
@@ -411,9 +413,7 @@ extension StorageAnalyzerTabViewController: StorageListViewDelegate {
             }
 
         case .quickLook:
-            if let first = items.first {
-                NSWorkspace.shared.activateFileViewerSelecting([first.url])
-            }
+            showQuickLook(for: items.map { $0.url })
 
         case .showInMainViewer:
             // Open in a new file browser tab
@@ -478,6 +478,28 @@ extension StorageAnalyzerTabViewController: NSWindowDelegate {
             }
         }
     }
+
+    // MARK: - Quick Look
+
+    func showQuickLook(for urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        quickLookURLs = urls
+        if let panel = QLPreviewPanel.shared() {
+            panel.dataSource = self
+            panel.delegate = self
+            panel.reloadData()
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int {
+        return quickLookURLs.count
+    }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+        guard index < quickLookURLs.count else { return nil }
+        return quickLookURLs[index] as QLPreviewItem
+    }
 }
 
 /// Shared "move to Trash" step for the storage analyzer, which previously swallowed failures.
@@ -490,17 +512,6 @@ enum StorageTrash {
 
     @MainActor
     static func presentFailures(_ failures: [String], in window: NSWindow?) {
-        guard !failures.isEmpty else { return }
-        let alert = NSAlert()
-        alert.messageText = "Some items could not be moved to the Trash"
-        alert.informativeText = failures.prefix(8).joined(separator: "\n")
-            + (failures.count > 8 ? "\n… and \(failures.count - 8) more." : "")
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "OK")
-        if let window {
-            alert.beginSheetModal(for: window)
-        } else {
-            alert.runModal()
-        }
+        ErrorPresenter.present(failures: failures, title: L10n.text("Some items could not be moved to the Trash"), window: window)
     }
 }

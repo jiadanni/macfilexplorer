@@ -17,18 +17,23 @@ protocol StorageAnalyzerDelegate: AnyObject {
     func analyzerWasCancelled()
 }
 
-private actor StorageAnalyzerCache {
-    private var cache: [URL: (item: StorageItem, timestamp: Date)] = [:]
+struct StorageAnalyzerCacheKey: Hashable, Sendable {
+    let url: URL
+    let options: StorageAnalyzerEngine.ScanOptions
+}
 
-    func cachedResult(for url: URL) -> (item: StorageItem, timestamp: Date)? {
-        cache[url]
+private actor StorageAnalyzerCache {
+    private var cache: [StorageAnalyzerCacheKey: (item: StorageItem, timestamp: Date)] = [:]
+
+    func cachedResult(for key: StorageAnalyzerCacheKey) -> (item: StorageItem, timestamp: Date)? {
+        cache[key]
     }
 
     /// Results are large trees; keep only the few most recent scans.
     private static let maxEntries = 4
 
-    func store(item: StorageItem, for url: URL) {
-        cache[url] = (item, Date())
+    func store(item: StorageItem, for key: StorageAnalyzerCacheKey) {
+        cache[key] = (item, Date())
         while cache.count > Self.maxEntries,
               let oldest = cache.min(by: { $0.value.timestamp < $1.value.timestamp })?.key {
             cache.removeValue(forKey: oldest)
@@ -40,7 +45,10 @@ private actor StorageAnalyzerCache {
     }
 
     func invalidate(for url: URL) {
-        cache.removeValue(forKey: url)
+        let matchingKeys = cache.keys.filter { $0.url == url }
+        for key in matchingKeys {
+            cache.removeValue(forKey: key)
+        }
     }
 }
 
@@ -110,7 +118,7 @@ class StorageAnalyzerEngine {
     private(set) var rootItem: StorageItem?
 
     /// Scan options
-    struct ScanOptions {
+    struct ScanOptions: Hashable, Sendable {
         var includeHiddenFiles: Bool = false
         var followSymlinks: Bool = false
         var skipPackages: Bool = false
@@ -144,12 +152,13 @@ class StorageAnalyzerEngine {
         isCancelled = false
         isPaused = false
 
+        let cacheKey = StorageAnalyzerCacheKey(url: url, options: options)
         scanTask = Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
             await self.control.reset()
 
             // Check cache first
-            if let cached = await Self.cachedResult(for: url),
+            if let cached = await Self.cacheStore.cachedResult(for: cacheKey),
                Date().timeIntervalSince(cached.timestamp) < Self.cacheValidityDuration {
                 guard !self.isStale(generation) else { return }
                 await MainActor.run {
@@ -203,12 +212,12 @@ class StorageAnalyzerEngine {
 
     // MARK: - Private Methods
 
-    private static func cachedResult(for url: URL) async -> (item: StorageItem, timestamp: Date)? {
-        await cacheStore.cachedResult(for: url)
+    private static func cachedResult(for key: StorageAnalyzerCacheKey) async -> (item: StorageItem, timestamp: Date)? {
+        await cacheStore.cachedResult(for: key)
     }
 
-    private static func storeCache(item: StorageItem, for url: URL) async {
-        await cacheStore.store(item: item, for: url)
+    private static func storeCache(item: StorageItem, for key: StorageAnalyzerCacheKey) async {
+        await cacheStore.store(item: item, for: key)
     }
 
     private func performScan(url: URL, generation: Int) async {
@@ -248,7 +257,8 @@ class StorageAnalyzerEngine {
             self.rootItem = root
 
             // Cache the result
-            await Self.storeCache(item: root, for: url)
+            let cacheKey = StorageAnalyzerCacheKey(url: url, options: self.options)
+            await Self.storeCache(item: root, for: cacheKey)
 
             let duration = Date().timeIntervalSince(startTime)
 
@@ -312,20 +322,17 @@ class StorageAnalyzerEngine {
         // Directory - enumerate contents
         let fileManager = FileManager.default
 
-        // Check if we have permission to read this directory
-        guard fileManager.isReadableFile(atPath: item.url.path) else {
-            // Skip inaccessible directories silently
-            return
-        }
-
         let keys: [URLResourceKey] = [
             .isDirectoryKey,
             .fileSizeKey,
+            .totalFileAllocatedSizeKey,
+            .fileAllocatedSizeKey,
             .contentModificationDateKey,
             .isHiddenKey,
             .isPackageKey,
             .isSymbolicLinkKey
         ]
+        let keySet = Set(keys)
 
         guard let enumerator = fileManager.enumerator(
             at: item.url,
@@ -348,7 +355,7 @@ class StorageAnalyzerEngine {
             if isStale(generation) { return }
 
             do {
-                let resourceValues = try fileURL.resourceValues(forKeys: Set(keys))
+                let resourceValues = try fileURL.resourceValues(forKeys: keySet)
 
                 // Skip hidden files if option is set
                 if !options.includeHiddenFiles, resourceValues.isHidden == true {
@@ -378,17 +385,14 @@ class StorageAnalyzerEngine {
 
                 // Skip if below minimum size threshold
                 if childStorageItem.totalSize < options.minimumSize {
+                    item.addUnretainedChild(size: childStorageItem.totalSize, isDirectory: childStorageItem.isDirectory, fileCount: childStorageItem.fileCount, folderCount: childStorageItem.folderCount)
                     continue
                 }
 
                 // For non-directories, if smaller than smallFileAggregationThreshold and we have large collections,
                 // we still account for size and count in totals without retaining a leaf object in RAM.
                 if !childStorageItem.isDirectory && options.smallFileAggregationThreshold > 0 && childStorageItem.totalSize < options.smallFileAggregationThreshold {
-                    // Update parent totals directly without retaining the leaf node
-                    item.addChild(childStorageItem)
-                    if let last = item.children.indices.last {
-                        item.children.remove(at: last)
-                    }
+                    item.addUnretainedChild(size: childStorageItem.totalSize, isDirectory: false)
                 } else {
                     childItems.append(childStorageItem)
                 }

@@ -15,11 +15,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
         _ = NSLocale.current
         
         // Configure tooltip delay via UserDefaults (reduce from default ~1.0 seconds to 0.3 seconds)
-        SettingsStore.shared.setValue(0.3, forKey: "NSInitialToolTipDelay")
+        UserDefaults.standard.set(0.3, forKey: "NSInitialToolTipDelay")
 
         // Migration: remove obsolete per-folder color context menu setting key
-        if SettingsStore.shared.value(forKey: "hideChangeFolderColor") != nil {
-            SettingsStore.shared.removeValue(forKey: "hideChangeFolderColor")
+        if UserDefaults.standard.object(forKey: "hideChangeFolderColor") != nil {
+            UserDefaults.standard.removeObject(forKey: "hideChangeFolderColor")
         }
 
         // Check if this is first launch
@@ -147,7 +147,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
             if let stored = settings.value(forKey: key.rawValue) as? Bool {
                 return stored
             }
-            settings.setValue(defaultValue, forKey: key.rawValue)
+            UserDefaults.standard.set(defaultValue, forKey: key.rawValue)
             return defaultValue
         }
 
@@ -422,10 +422,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([])
     }
 
+    @MainActor
     @IBAction func connectToServer(_ sender: Any?) {
         showConnectToServerDialog()
     }
 
+    @MainActor
     private func showConnectToServerDialog() {
         let alert = NSAlert()
         alert.messageText = L10n.text("Connect to Server")
@@ -448,111 +450,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
         }
     }
 
-    /// Network filesystem schemes we allow mounting (`ftp` and plain `http` are unencrypted;
-    /// prefer smb/afp/nfs/ftps/https). Anything else (file, custom schemes) is rejected
-    /// before it reaches NetFS.
-    private static let allowedNetworkSchemes: Set<String> = ["smb", "afp", "nfs", "ftp", "ftps", "cifs", "webdav", "http", "https"]
-
+    @MainActor
     private func connectToNetworkLocation(_ path: String) {
-        guard let url = URL(string: path), let scheme = url.scheme?.lowercased() else {
-            showError(L10n.text("Invalid server address. Please use format: smb://server/share or afp://server/share"))
-            return
-        }
-
-        guard Self.allowedNetworkSchemes.contains(scheme) else {
-            showError(L10n.text("Unsupported server type. Use smb://, afp://, nfs://, or ftp://."))
-            return
-        }
-
-        // Mount off the main thread: a hung/unreachable server would otherwise freeze the
-        // whole app for the full network timeout. NetFSMountURLAsync runs on a private
-        // queue and reports back via its callback.
-        let progress = NSAlert()
-        progress.messageText = L10n.text("Connecting to Server")
-        progress.informativeText = url.host ?? path
-        progress.addButton(withTitle: L10n.text("Cancel"))
-        let spinner = NSProgressIndicator(frame: NSRect(x: 0, y: 0, width: 300, height: 20))
-        spinner.style = .bar
-        spinner.isIndeterminate = true
-        spinner.startAnimation(nil)
-        progress.accessoryView = spinner
-
-        var requestID: AsyncRequestID?
-        let mountQueue = DispatchQueue(label: "com.macfileexplorer.netfs-mount")
-
-        let openOptions = NSMutableDictionary()
-        openOptions[kNetFSAllowSubMountsKey] = true
-        openOptions[kNetFSSoftMountKey] = true
-
-        let status = NetFSMountURLAsync(
-            url as CFURL,
-            nil, // mount path (nil = default /Volumes)
-            nil, // user (nil = use keychain or prompt)
-            nil, // password (nil = use keychain or prompt)
-            openOptions as CFMutableDictionary,
-            nil, // mount options
-            &requestID,
-            mountQueue
-        ) { [weak self] mountStatus, _, mountPoints in
-            let mountArray = mountPoints as? [String]
-            DispatchQueue.main.async {
-                guard let self else { return }
-                // Dismiss the progress sheet if it's still up.
-                NSApp.stopModal()
-                progress.window.orderOut(nil)
-
-                if mountStatus == 0,
-                   let mountPath = mountArray?.first {
-                    self.windowController?.navigateToURL(URL(fileURLWithPath: mountPath))
-                    return
-                }
-
-                let errorMessage: String
-                switch mountStatus {
-                case -6600:
-                    errorMessage = L10n.text("Invalid server address format.")
-                case -6602: // already mounted
-                    if let existingMount = self.findExistingMountPoint(for: url) {
-                        self.windowController?.navigateToURL(existingMount)
-                        return
+        NetworkMountService.shared.mount(urlString: path, parentWindow: windowController?.window) { [weak self] result in
+            switch result {
+            case .success(let url):
+                self?.windowController?.navigateToURL(url)
+            case .failure(let error):
+                switch error {
+                case .cancelled:
+                    break
+                case .alreadyMounted(let url):
+                    if let url = url {
+                        self?.windowController?.navigateToURL(url)
+                    } else {
+                        self?.showError(error.localizedDescription)
                     }
-                    errorMessage = L10n.text("This server is already mounted.")
-                case -6003:
-                    errorMessage = L10n.text("Authentication failed. Please check your credentials.")
-                case ECANCELED:
-                    return // user cancelled; no error dialog
                 default:
-                    errorMessage = L10n.text("Unable to connect to server. Error code: \(mountStatus)")
+                    self?.showError(error.localizedDescription)
                 }
-                self.showError(errorMessage)
             }
         }
-
-        guard status == 0 else {
-            showError(L10n.text("Unable to connect to server. Error code: \(status)"))
-            return
-        }
-
-        // Show the cancellable progress sheet while the async mount runs.
-        if progress.runModal() == .alertFirstButtonReturn, let requestID {
-            NetFSMountURLCancel(requestID)
-        }
-    }
-    
-    private func findExistingMountPoint(for serverURL: URL) -> URL? {
-        // Check /Volumes for existing mount that matches the server
-        let volumesURL = URL(fileURLWithPath: "/Volumes")
-        guard let contents = try? FileManager.default.contentsOfDirectory(at: volumesURL, includingPropertiesForKeys: [.volumeURLForRemountingKey], options: []) else {
-            return nil
-        }
-        
-        for volume in contents {
-            if let remountURL = try? volume.resourceValues(forKeys: [.volumeURLForRemountingKey]).volumeURLForRemounting,
-               remountURL.host == serverURL.host {
-                return volume
-            }
-        }
-        return nil
     }
 
     private func showError(_ message: String) {
