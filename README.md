@@ -37,12 +37,12 @@ A native macOS file explorer application built with Swift that combines the fami
 ## Requirements
 
 - macOS 13.0 or later
-- Xcode 15.0 or later
+- Xcode 16.0 or later
 - Swift 5.9 or later
 
-## Building the Project
+## Building and Testing the Project
 
-### Quick Start - Test Installation
+### Quick Start
 
 **⚡ Easiest way (using provided script):**
 ```bash
@@ -50,15 +50,23 @@ A native macOS file explorer application built with Swift that combines the fami
 git clone <repository-url>
 cd macfilexplorer
 
-# Run the automated build and test script
-./build-and-test.sh
+# Build in Debug mode and launch the app
+./build-and-run.sh
 ```
 
 The script will:
 - ✅ Verify Xcode installation
-- 🔨 Build the app in Debug mode
-- 🚀 Launch the app automatically
-- 📋 Show a test checklist
+- 🔨 Build the app in Debug mode (using local `./build` derived data)
+- 🚀 Launch the app via `open` so macOS permission prompts behave realistically
+
+**🧪 Running the unit test suite:**
+```bash
+./run-tests.sh
+# or directly via Swift Package Manager:
+swift test
+# with coverage:
+./run-tests.sh --enable-code-coverage
+```
 
 **📝 Manual quick start:**
 
@@ -71,7 +79,7 @@ The script will:
 2. **Verify Xcode installation:**
    ```bash
    xcodebuild -version
-   # Should show Xcode 15.0 or later
+   # Should show Xcode 16.0 or later
    ```
 
 3. **Build and run immediately:**
@@ -124,24 +132,24 @@ The script will:
    - Or use Product > Run from the menu
    - The app will launch automatically when the build completes
 
-6. **For testing, you can also:**
+6. **For development & testing:**
    - Press `Cmd + B` to build without running
-   - Press `Cmd + U` to run unit tests (if any)
-   - Press `Shift + Cmd + K` to clean build folder
+   - Press `Shift + Cmd + K` to clean the build folder
+   - Run unit tests from the command line with `./run-tests.sh` or `swift test` (via the root `Package.swift`)
 
 #### Option 2: Using Command Line
 
 **For Debug Build (Development):**
 ```bash
-# Build for testing/development
+# Build for development
 xcodebuild -project MacFileExplorer.xcodeproj \
            -scheme MacFileExplorer \
            -configuration Debug \
-           clean build
+           -derivedDataPath ./build \
+           build
 
-# Find and run the app
-APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData/MacFileExplorer-*/Build/Products/Debug -name "MacFileExplorer.app" | head -n 1)
-open "$APP_PATH"
+# Launch the built app
+open ./build/Build/Products/Debug/MacFileExplorer.app
 ```
 
 **For Release Build (Production):**
@@ -159,42 +167,8 @@ xcodebuild -project MacFileExplorer.xcodeproj \
 
 **Install to Applications folder:**
 ```bash
-# Copy the release build to Applications
-cp -r ./build/Build/Products/Release/MacFileExplorer.app /Applications/
-
-# Launch from Applications
-open /Applications/MacFileExplorer.app
-```
-
-#### Option 3: Quick Test Build Script
-
-Create a test script for rapid building and testing:
-
-```bash
-#!/bin/bash
-# save as build-and-test.sh
-
-echo "Building MacFileExplorer..."
-xcodebuild -project MacFileExplorer.xcodeproj \
-           -scheme MacFileExplorer \
-           -configuration Debug \
-           -quiet \
-           build
-
-if [ $? -eq 0 ]; then
-    echo "Build successful! Launching app..."
-    APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData/MacFileExplorer-*/Build/Products/Debug -name "MacFileExplorer.app" -print -quit)
-    open "$APP_PATH"
-else
-    echo "Build failed!"
-    exit 1
-fi
-```
-
-Make it executable and run:
-```bash
-chmod +x build-and-test.sh
-./build-and-test.sh
+# Atomic release build and install (supports --install, --sign-identity, --notarize)
+./install-release.sh
 ```
 
 ### Build Verification
@@ -249,10 +223,7 @@ xcodebuild -project MacFileExplorer.xcodeproj \
            clean build
 
 # Install to Applications
-sudo cp -r ./build/Build/Products/Release/MacFileExplorer.app /Applications/
-
-# Make it accessible
-sudo xattr -cr /Applications/MacFileExplorer.app
+ditto ./build/Build/Products/Release/MacFileExplorer.app /Applications/MacFileExplorer.app
 
 # Launch
 open /Applications/MacFileExplorer.app
@@ -291,24 +262,33 @@ open /Applications/MacFileExplorer.app
 ## Project Structure
 
 ```text
-MacFileExplorer/
-├── MacFileExplorer.xcodeproj/     # Xcode project file
-│   └── project.pbxproj
+macfilexplorer/
+├── Package.swift                          # SwiftPM manifest for unit tests
+├── MacFileExplorer.xcodeproj/             # Xcode project (folder-synced Sources + shared scheme)
 ├── MacFileExplorer/
-│   ├── Sources/                   # Swift source files
-│   │   ├── App/                   # App lifecycle and main window
-│   │   ├── Core/                  # Models, Services, and Storage
-│   │   ├── FileBrowser/           # File browsing coordinators and UI
-│   │   ├── Settings/              # Preferences and settings UI
-│   │   ├── StorageAnalyzer/       # Storage usage visualization
-│   │   └── *ViewController.swift  # Main view controllers (e.g. TabBar, Terminal, SplitView)
-│   ├── Resources/                 # App resources
-│   │   ├── Assets.xcassets/       # Asset catalog
-│   │   └── MainMenu.xib           # Main menu definition
-│   └── Supporting Files/          # Configuration files
-│       ├── Info.plist             # App metadata
-│       └── MacFileExplorer.entitlements  # Security entitlements
-└── README.md                      # This file
+│   ├── Sources/                           # Swift source modules
+│   │   ├── App/                           # Lifecycle (AppDelegate), MainWindow, SplitView
+│   │   ├── Core/                          # Models (FileItem), shared services, SettingsStore
+│   │   ├── FileBrowser/                   # Coordinators, handlers, data source, and browser UI
+│   │   ├── FileCopy/                      # Copy/move dialog, FileOperation, progress UI
+│   │   ├── Preview/                       # File preview handlers and preview pane
+│   │   ├── Settings/                      # Modular preferences UI and shared settings views
+│   │   ├── Sidebar/                       # Locations, drives, and favorites sidebar
+│   │   ├── Start/                         # Start dashboard and widgets
+│   │   ├── StorageAnalyzer/               # Disk usage analysis and visualization
+│   │   ├── Terminal/                      # PTY-backed integrated terminal
+│   │   ├── Toolbar/                       # Navigation toolbar and search controls
+│   │   └── Utilities/                     # Shared extensions, logging, L10n, error presentation
+│   ├── Resources/                         # Assets.xcassets, MainMenu.xib, Help, en.lproj, default-terminal.zshrc
+│   └── Supporting Files/                  # Info.plist and MacFileExplorer.entitlements
+├── MacFileExplorerTests/                  # Unit and integration test suite
+├── docs/                                  # Architecture, conventions, ADRs, and reviews
+├── tools/                                 # Project inspection and maintenance helpers
+├── build-and-run.sh                       # Debug build and launch helper
+├── run-tests.sh                           # Unit test runner (swift test wrapper)
+├── install-release.sh                     # Release build, signing/notarization, and atomic install
+├── LICENSE                                # MIT License
+└── README.md                              # Project documentation
 ```
 
 ## Architecture
@@ -358,12 +338,11 @@ The modular architecture makes it easy to extend:
 
 ## Security Considerations
 
-The app requires certain entitlements to function:
-- **File Access**: Read/write access to user-selected files
-- **Apple Events**: For automation support
-- **JIT**: Required for terminal process execution
-
-The app is **not sandboxed** to allow full file system access and terminal functionality.
+MacFileExplorer runs **unsandboxed with the Hardened Runtime enabled** so it can provide unrestricted file system browsing and an integrated PTY terminal:
+- `com.apple.security.app-sandbox` is set to `false` in `MacFileExplorer.entitlements`.
+- Access to protected user locations (Desktop, Documents, Downloads, Network Volumes, Removable Volumes, Photos, and Full Disk Access) is governed by macOS Privacy & Security (TCC) prompts and `Info.plist` usage descriptions.
+- The built-in terminal stores its own zsh history inside `~/Library/Application Support/MacFileExplorer/terminal/` rather than modifying `~/.zsh_history`.
+- For distribution outside local builds, sign with a Developer ID certificate and notarize via `./install-release.sh --sign-identity ... --notarize --notary-profile ...`.
 
 ## Troubleshooting
 
@@ -372,14 +351,14 @@ The app is **not sandboxed** to allow full file system access and terminal funct
 If you encounter build errors:
 1. Clean the build folder: Product > Clean Build Folder (Shift + Cmd + K)
 2. Delete derived data: `rm -rf ~/Library/Developer/Xcode/DerivedData`
-3. Ensure you're using Xcode 15.0 or later
+3. Ensure you're using Xcode 16.0 or later
 4. Verify your macOS deployment target is set to 13.0
 
 ### Terminal Not Working
 
 If terminal commands fail:
 1. Check that the app has necessary permissions
-2. Verify that `/bin/bash` exists on your system
+2. Verify that `/bin/zsh` exists on your system
 3. Check Console.app for error messages
 
 ### Folder Colors Not Persisting
@@ -399,7 +378,7 @@ Contributions are welcome! Areas for improvement:
 
 ## License
 
-This project is open source and available under the MIT License.
+This project is open source and available under the [MIT License](LICENSE).
 
 ## Acknowledgments
 
