@@ -352,7 +352,7 @@ class StorageOverviewWidgetView: StartWidgetView {
         container.layer?.cornerRadius = 4
         container.layer?.masksToBounds = true
 
-        var previousAnchor: NSLayoutXAxisAnchor? = nil
+        var previousAnchor: NSLayoutXAxisAnchor?
 
         for category in categories {
             let segment = NSView()

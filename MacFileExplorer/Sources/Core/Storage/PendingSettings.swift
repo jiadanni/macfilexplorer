@@ -71,15 +71,15 @@ final class PendingSettings {
         if changedKeys.contains(UserDefaults.Keys.globalFolderColor.rawValue) {
             NotificationCenter.default.post(name: .globalFolderColorDidChangeNotification, object: nil)
         }
-        if changedKeys.intersection([
+        if !changedKeys.isDisjoint(with: [
             UserDefaults.Keys.showBackForwardButtons.rawValue,
             UserDefaults.Keys.showViewModeButton.rawValue,
             UserDefaults.Keys.showHiddenFilesButton.rawValue,
             UserDefaults.Keys.showSplitButtons.rawValue,
             UserDefaults.Keys.showPreviewPaneButton.rawValue,
             UserDefaults.Keys.showNewFolderButton.rawValue,
-            UserDefaults.Keys.showSortButton.rawValue,
-        ]).isEmpty == false {
+            UserDefaults.Keys.showSortButton.rawValue
+        ]) {
             NotificationCenter.default.post(name: .toolbarSettingsDidChangeNotification, object: nil)
         }
     }

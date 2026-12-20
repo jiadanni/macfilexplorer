@@ -114,13 +114,19 @@ class FileCopyMoveDialogTests: XCTestCase {
         func fileOperationDidUpdateQueue(files: [String]) {}
     }
 
-    private func makeSandbox() throws -> (root: URL, source: URL, dest: URL) {
+    private struct CopySandbox {
+        let root: URL
+        let source: URL
+        let dest: URL
+    }
+
+    private func makeSandbox() throws -> CopySandbox {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("CopyEngine-\(UUID().uuidString)")
         let source = root.appendingPathComponent("source")
         let dest = root.appendingPathComponent("dest")
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
-        return (root, source, dest)
+        return CopySandbox(root: root, source: source, dest: dest)
     }
 
     private func isSymlink(_ url: URL) -> Bool {
@@ -128,7 +134,8 @@ class FileCopyMoveDialogTests: XCTestCase {
     }
 
     func testCopyKeepsSymlinksAsLinksAndSurvivesCycles() async throws {
-        let (root, source, dest) = try makeSandbox()
+        let sandbox = try makeSandbox()
+        let (root, source, dest) = (sandbox.root, sandbox.source, sandbox.dest)
         defer { try? FileManager.default.removeItem(at: root) }
         let fm = FileManager.default
 
@@ -154,7 +161,8 @@ class FileCopyMoveDialogTests: XCTestCase {
     }
 
     func testCrossVolumeMoveDoesNotLoseBrokenSymlinks() async throws {
-        let (root, source, dest) = try makeSandbox()
+        let sandbox = try makeSandbox()
+        let (root, source, dest) = (sandbox.root, sandbox.source, sandbox.dest)
         defer { try? FileManager.default.removeItem(at: root) }
         let fm = FileManager.default
 
@@ -175,7 +183,8 @@ class FileCopyMoveDialogTests: XCTestCase {
     }
 
     func testCopyPreservesPermissionsAndDoesNotExposeWideModes() async throws {
-        let (root, source, dest) = try makeSandbox()
+        let sandbox = try makeSandbox()
+        let (root, source, dest) = (sandbox.root, sandbox.source, sandbox.dest)
         defer { try? FileManager.default.removeItem(at: root) }
         let fm = FileManager.default
 
@@ -193,7 +202,8 @@ class FileCopyMoveDialogTests: XCTestCase {
     }
 
     func testMovingIntoItsOwnFolderIsANoOp() async throws {
-        let (root, source, _) = try makeSandbox()
+        let sandbox = try makeSandbox()
+        let (root, source) = (sandbox.root, sandbox.source)
         defer { try? FileManager.default.removeItem(at: root) }
         let fm = FileManager.default
 
@@ -215,7 +225,8 @@ class FileCopyMoveDialogTests: XCTestCase {
     }
 
     func testFailedCopyRemovesOnlyWhatItCreated() async throws {
-        let (root, source, dest) = try makeSandbox()
+        let sandbox = try makeSandbox()
+        let (root, source, dest) = (sandbox.root, sandbox.source, sandbox.dest)
         defer { try? FileManager.default.removeItem(at: root) }
         let fm = FileManager.default
 

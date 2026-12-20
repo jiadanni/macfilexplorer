@@ -1,6 +1,22 @@
 import Foundation
 
 enum AppConfig {
+    /// Single source of truth for the user-facing application name.
+    /// Resolves `CFBundleDisplayName` / `CFBundleName` from Info.plist when bundled,
+    /// falling back to `defaultAppName` so future renames only touch one place.
+    static let defaultAppName = "MacFileExplorer"
+    static var appName: String {
+        if let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, !displayName.isEmpty {
+            return displayName
+        }
+        if let bundleName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String, !bundleName.isEmpty, bundleName != "swift-test" && !bundleName.hasSuffix("PackageTests") {
+            return bundleName
+        }
+        return defaultAppName
+    }
+    static let appSupportDirectoryName = "MacFileExplorer"
+    static var settingsExportFileName: String { "\(appName)-Settings.json" }
+
     static let animationDuration: TimeInterval = 0.2
 
     enum Limits {

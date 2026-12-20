@@ -13,12 +13,19 @@ class FileCopyMoveDialog: NSWindowController {
 
     @Atomic private var isPaused = false
     @Atomic private var isCancelled = false
-    private var operation: FileOperation?
+    var operation: FileOperation?
 
     private var startTime: Date?
     private var totalBytesProcessed: Int64 = 0
     private var totalBytesToProcess: Int64 = 0
-    var onCompletion: (() -> Void)?
+    private var hasCompleted = false
+    var onCompletion: (() -> Void)? {
+        didSet {
+            if hasCompleted, let onCompletion {
+                onCompletion()
+            }
+        }
+    }
     /// Called once when the dialog is dismissed so the owner can release it.
     var onClose: (() -> Void)?
 
@@ -244,6 +251,7 @@ extension FileCopyMoveDialog: FileOperationDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
 
+            self.hasCompleted = true
             self.titleLabel.stringValue = L10n.text("Complete!")
             self.statusLabel.stringValue = L10n.text("All files processed successfully")
             self.progressIndicator.doubleValue = 100
@@ -354,6 +362,8 @@ class FileOperation {
 
     // Overrides the same-volume check so tests can force the chunked cross-volume path.
     var sameVolumeCheckOverride: ((URL, URL) -> Bool)?
+
+    public var lastUndoRecord: FileOperationService.UndoRecord?
 
     init(type: FileCopyMoveDialog.OperationType, sourceFiles: [URL], destination: URL, delegate: FileOperationDelegate?) {
         self.type = type
@@ -468,6 +478,8 @@ class FileOperation {
 
         // Process files
         var bytesProcessed: Int64 = 0
+        var createdURLs: [URL] = []
+        var movedPairs: [(from: URL, to: URL)] = []
 
         for sourceURL in sourceFiles {
             if Task.isCancelled || isCancelled { return }
@@ -503,6 +515,7 @@ class FileOperation {
                     // Fast atomic move on same volume
                     try fileManager.moveItem(at: sourceURL, to: finalDestination)
                     bytesProcessed += sourceSizes[sourceURL] ?? 0
+                    movedPairs.append((from: sourceURL, to: finalDestination))
                     sendProgress(currentFile: fileName, bytesProcessed: bytesProcessed, totalBytes: totalSize)
                 } else {
                     // Copy (or cross-volume move) - handle recursively for progress.
@@ -518,6 +531,9 @@ class FileOperation {
                     if type == .move {
                         // If it was a cross-volume move, we copied it. Now delete source.
                         try fileManager.removeItem(at: sourceURL)
+                        movedPairs.append((from: sourceURL, to: finalDestination))
+                    } else {
+                        createdURLs.append(finalDestination)
                     }
                 }
             } catch is CancellationError {
@@ -528,6 +544,12 @@ class FileOperation {
                 delegate?.fileOperationDidFail(error: "Failed to \(type == .copy ? "copy" : "move") '\(fileName)': \(error.localizedDescription)")
                 return
             }
+        }
+
+        if type == .copy {
+            self.lastUndoRecord = createdURLs.isEmpty ? nil : .copy(createdURLs: createdURLs)
+        } else {
+            self.lastUndoRecord = movedPairs.isEmpty ? nil : .move(pairs: movedPairs)
         }
 
         // Final progress update to ensure 100%
@@ -571,6 +593,18 @@ class FileOperation {
         case S_IFLNK: return .symlink
         default: return .other
         }
+    }
+
+    static func containsSpecialItems(at url: URL) -> Bool {
+        if sourceKind(at: url) == .other { return true }
+        guard sourceKind(at: url) == .directory else { return false }
+        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil) else { return false }
+        while let fileURL = enumerator.nextObject() as? URL {
+            if sourceKind(at: fileURL) == .other {
+                return true
+            }
+        }
+        return false
     }
 
     static func isSameDirectory(_ lhs: URL, _ rhs: URL) -> Bool {

@@ -116,6 +116,15 @@ extension UserDefaults {
         case dismissedWelcome = "dismissedWelcome"         // Bool - user dismissed welcome widget
         case zoomLevel = "zoomLevel"                       // Double - icon view zoom level
 
+        // Additional Settings Keys
+        case sidebarFavorites = "SidebarFavorites"
+        case globalFolderColors = "GlobalFolderColors"
+        case sidebarFixedWidth = "sidebarFixedWidth"
+        case terminalIsVisible = "terminalIsVisible"
+        case favoriteWidgetFolders = "FavoriteWidgetFolders"
+        case storageAnalyzerLastScanPath = "StorageAnalyzerLastScanPath"
+        case operationMetricsLog = "operationMetricsLog"
+
         // Use synthesized CaseIterable allCases for completeness.
     }
 }

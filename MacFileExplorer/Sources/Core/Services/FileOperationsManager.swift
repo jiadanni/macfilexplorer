@@ -24,7 +24,7 @@ final class FileOperationsManager {
     // MARK: - Validation
 
     /// Pure path-containment check; no actor state touched, safe to call from anywhere.
-    nonisolated func isValidDestination(_ destination: URL, for urls: [URL]) -> Bool {
+    nonisolated public static func isValidDestination(_ destination: URL, for urls: [URL]) -> Bool {
         // Resolve symlinks and standardize to prevent traversal bypasses
         let resolvedDest = destination.resolvingSymlinksInPath().standardizedFileURL
 
@@ -59,6 +59,10 @@ final class FileOperationsManager {
         }
 
         return true
+    }
+
+    nonisolated public func isValidDestination(_ destination: URL, for urls: [URL]) -> Bool {
+        Self.isValidDestination(destination, for: urls)
     }
     
     nonisolated static func isDirectChild(_ item: URL, of directory: URL) -> Bool {
@@ -144,7 +148,7 @@ final class FileOperationsManager {
                     if response == .alertFirstButtonReturn {
                         // Proceed with delete
                         // Note: Auto-rename is irrelevant for delete (uses Trash)
-                        self.execute(operation, items: items, destination: destination, sourcePane: sourcePane, autoRename: false, expectedIDs: expectedIDs)
+                        self.execute(ExecutionRequest(operation: operation, items: items, destination: destination, sourcePane: sourcePane, autoRename: false, expectedIDs: expectedIDs))
                     }
                 }
             } else {
@@ -159,6 +163,12 @@ final class FileOperationsManager {
 
                 confirmationDialog.onCompletion = { [weak self] in
                     guard let self else { return }
+                    if let undo = confirmationDialog.operation?.lastUndoRecord, let undoManager = self.delegate?.window?.undoManager {
+                        undoManager.registerUndo(withTarget: undoManager) { _ in
+                            FileOperationService.undo(undo)
+                        }
+                        undoManager.setActionName(opType == .copy ? "Copy" : "Move")
+                    }
                     self.delegate?.fileOperationsManagerDidRequestRefresh(self)
                     if operation == .move, let sourcePane {
                         self.delegate?.fileOperationsManagerDidRequestRefreshSource(self, sourcePane: sourcePane)
@@ -176,11 +186,26 @@ final class FileOperationsManager {
             // Execute immediately without confirmation
             // NOTE: Auto-rename defaults to setting if skipping dialog
             let autoRename = settings.autoRenameOnConflict
-            execute(operation, items: items, destination: destination, sourcePane: sourcePane, autoRename: autoRename, expectedIDs: expectedIDs)
+            execute(ExecutionRequest(operation: operation, items: items, destination: destination, sourcePane: sourcePane, autoRename: autoRename, expectedIDs: expectedIDs))
         }
     }
-    
-    private func execute(_ operation: FileOperationType, items: [URL], destination: URL?, sourcePane: FileBrowserViewController?, autoRename: Bool, expectedIDs: [FileID?]) {
+
+    private struct ExecutionRequest {
+        let operation: FileOperationType
+        let items: [URL]
+        let destination: URL?
+        let sourcePane: FileBrowserViewController?
+        let autoRename: Bool
+        let expectedIDs: [FileID?]
+    }
+
+    private func execute(_ request: ExecutionRequest) {
+        let operation = request.operation
+        let items = request.items
+        let destination = request.destination
+        let sourcePane = request.sourcePane
+        let autoRename = request.autoRename
+        let expectedIDs = request.expectedIDs
         let showProgress = settings.showOperationProgress
         let progressVC = showProgress ? ProgressViewController() : nil
         
@@ -194,111 +219,78 @@ final class FileOperationsManager {
             defer {
                 ProcessInfo.processInfo.enableSuddenTermination()
             }
-            let fileManager = FileManager.default
-            var totalSize: Int64 = 0
             let startTime = Date()
-            
-            for (index, sourceURL) in items.enumerated() {
-                let targetURL = destination?.appendingPathComponent(sourceURL.lastPathComponent)
-                
-                // FileID captured when the operation was requested (before any confirmation)
-                let sourceFileID = index < expectedIDs.count ? expectedIDs[index] : nil
-                let sourcePath = sourceURL.path
-                
-                if operation == .delete {
-                    // Validate FileID before delete
+            let options = FileOperationService.CopyMoveOptions(
+                autoRenameOnConflict: autoRename,
+                allowClone: true,
+                maxAutoRenameAttempts: AppConfig.Limits.maxAutoRenameAttempts
+            )
+
+            let result: FileOperationService.OperationResult
+            switch operation {
+            case .delete:
+                var validItems: [URL] = []
+                for (index, sourceURL) in items.enumerated() {
+                    let sourceFileID = index < expectedIDs.count ? expectedIDs[index] : nil
                     if let expectedID = sourceFileID, !FileSystemHelpers.validateFileID(expectedID, for: sourceURL) {
                         await MainActor.run {
                             self.delegate?.fileOperationsManager(self, didRequestPresentError: "File was modified before deletion: \(sourceURL.lastPathComponent)")
                         }
                         continue
                     }
-                    
-                    do {
-                        try fileManager.trashItem(at: sourceURL, resultingItemURL: nil)
-                    } catch {
-                        await MainActor.run {
-                            self.delegate?.fileOperationsManager(self, didRequestPresentError: "Failed to move '\(sourceURL.lastPathComponent)' to Trash: \(error.localizedDescription)")
-                        }
-                    }
-                } else if let targetURL = targetURL {
-                    // For copy/move: size for the metrics log, taken BEFORE the operation.
-                    // .size on a directory is the size of the directory entry, not its contents,
-                    // and walking a tree just to log it would double the I/O of a move that is
-                    // normally a single rename, so only copies of directories are measured.
-                    var operationSize: Int64 = 0
-                    if let attrs = try? fileManager.attributesOfItem(atPath: sourceURL.path) {
-                        if attrs[.type] as? FileAttributeType == .typeDirectory {
-                            operationSize = operation == .copy ? FileItem.calculateDirectorySize(at: sourceURL) : 0
-                        } else {
-                            operationSize = (attrs[.size] as? Int64) ?? 0
-                        }
-                    }
-                    
-                    // Handle name conflicts atomically via operation error handling
-                    // Prevent TOCTOU race: let FileManager report the error, then auto-rename if enabled
-                    var finalURL = targetURL
-                    var attemptCount = 0
-                    let maxAttempts = AppConfig.Limits.maxAutoRenameAttempts
-                    var operationSucceeded = false
-                    var lastError: Error? = nil
-                    
-                    while attemptCount < maxAttempts && !operationSucceeded {
-                        // Validate source file still exists with same FileID (TOCTOU check)
-                        if !fileManager.fileExists(atPath: sourcePath) {
-                            lastError = NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError, 
-                                               userInfo: [NSLocalizedDescriptionKey: "Source file was removed during operation"])
-                            break
-                        }
-                        
-                        // Validate FileID hasn't changed (detect file replacement attacks)
-                        if let expectedID = sourceFileID, !FileSystemHelpers.validateFileID(expectedID, for: sourceURL) {
-                            lastError = NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError,
-                                               userInfo: [NSLocalizedDescriptionKey: "Source file was replaced during operation"])
-                            break
-                        }
-                        
-                        do {
-                            if operation == .copy {
-                                try fileManager.copyItem(at: sourceURL, to: finalURL)
-                                operationSucceeded = true
-                                totalSize += operationSize
-                            } else { // .move
-                                try fileManager.moveItem(at: sourceURL, to: finalURL)
-                                operationSucceeded = true
-                                totalSize += operationSize
-                            }
-                        } catch CocoaError.fileWriteFileExists where autoRename && attemptCount < maxAttempts - 1 {
-                            // Atomic error: file exists and auto-rename is enabled, try with new name
-                            let nameWithoutExt = (sourceURL.lastPathComponent as NSString).deletingPathExtension
-                            let ext = (sourceURL.lastPathComponent as NSString).pathExtension
-                            let newName = ext.isEmpty ? "\(nameWithoutExt) (\(attemptCount + 1))" : "\(nameWithoutExt) (\(attemptCount + 1)).\(ext)"
-                            finalURL = (targetURL.deletingLastPathComponent()).appendingPathComponent(newName)
-                            attemptCount += 1
-                        } catch {
-                            lastError = error
-                            break
-                        }
-                    }
-                    
-                    if !operationSucceeded {
-                        let displayError = lastError ?? NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [NSLocalizedDescriptionKey: "Failed after \(attemptCount) rename attempts"])
-                        await MainActor.run {
-                            self.delegate?.fileOperationsManager(self, didRequestPresentError: "Failed to \(operation.rawValue) '\(sourceURL.lastPathComponent)': \(displayError.localizedDescription)")
-                        }
-                    }
+                    validItems.append(sourceURL)
                 }
-                
-                // Update progress
-                await MainActor.run {
-                    progressVC?.updateProgress(percent: Double(index + 1) / Double(items.count), status: "Processing: \(sourceURL.lastPathComponent)")
-                }
+                result = FileOperationService.moveToTrash(items: validItems)
+
+            case .copy:
+                let dest = destination ?? FileManager.default.temporaryDirectory
+                result = await FileOperationService.copy(
+                    items: items,
+                    to: dest,
+                    options: options,
+                    progress: { currentFile, done, total, _, _ in
+                        Task { @MainActor in
+                            progressVC?.updateProgress(percent: Double(done) / Double(max(1, total)), status: "Processing: \(currentFile)")
+                        }
+                    }
+                )
+
+            case .move:
+                let dest = destination ?? FileManager.default.temporaryDirectory
+                result = await FileOperationService.move(
+                    items: items,
+                    to: dest,
+                    options: options,
+                    progress: { currentFile, done, total, _, _ in
+                        Task { @MainActor in
+                            progressVC?.updateProgress(percent: Double(done) / Double(max(1, total)), status: "Processing: \(currentFile)")
+                        }
+                    }
+                )
             }
-            
-            // Finalize
-            OperationMetricsManager.append(type: operation.rawValue, bytes: totalSize, files: items.count, start: startTime, end: Date())
+
+            OperationMetricsManager.append(type: operation.rawValue, bytes: 0, files: result.processedURLs.count, start: startTime, end: Date())
+
             await MainActor.run {
                 progressVC?.dismiss(nil)
+
+                if !result.failures.isEmpty {
+                    let summary = result.failures.prefix(8).joined(separator: "\n")
+                        + (result.failures.count > 8 ? "\n… and \(result.failures.count - 8) more." : "")
+                    self.delegate?.fileOperationsManager(self, didRequestPresentError: summary)
+                }
+
+                if let undo = result.undoRecord, let undoManager = self.delegate?.window?.undoManager {
+                    undoManager.registerUndo(withTarget: undoManager) { _ in
+                        FileOperationService.undo(undo)
+                    }
+                    switch operation {
+                    case .copy: undoManager.setActionName("Copy")
+                    case .move: undoManager.setActionName("Move")
+                    case .delete: undoManager.setActionName("Move to Trash")
+                    }
+                }
+
                 self.delegate?.fileOperationsManagerDidRequestRefresh(self)
                 if operation == .move, let sourcePane = sourcePane {
                     self.delegate?.fileOperationsManagerDidRequestRefreshSource(self, sourcePane: sourcePane)
@@ -324,8 +316,8 @@ enum FileDropTransfer {
     /// The operation to show and perform, or `[]` if the drop is not allowed.
     /// Copies when ⌥ is held or the destination is on another volume (as Finder does).
     static func operation(for urls: [URL], destination: URL, optionKeyHeld: Bool, sourceMask: NSDragOperation) -> NSDragOperation {
-        guard !urls.isEmpty, FileOperationsManager(delegate: nil).isValidDestination(destination, for: urls) else { return [] }
-        let isCopy = optionKeyHeld || urls.contains { !sameVolume($0, destination) }
+        guard !urls.isEmpty, FileOperationsManager.isValidDestination(destination, for: urls) else { return [] }
+        let isCopy = optionKeyHeld || urls.contains { !FileOperationService.isSameVolume($0, destination) }
         // Moving everything into the folder it already lives in would do nothing.
         if !isCopy, urls.allSatisfy({ FileOperation.isSameDirectory($0.deletingLastPathComponent(), destination) }) {
             return []
@@ -341,48 +333,31 @@ enum FileDropTransfer {
     /// collected and shown to the user.
     @discardableResult
     static func perform(_ operation: NSDragOperation, urls: [URL], into destination: URL, window: NSWindow?) -> Bool {
-        let fileManager = FileManager.default
-        var failures: [String] = []
-
-        for source in urls {
-            let name = source.lastPathComponent
-            if operation == .move, FileOperation.isSameDirectory(source.deletingLastPathComponent(), destination) { continue }
-            let target = destination.appendingPathComponent(name)
-            if FileOperation.sourceKind(at: target) != .missing {
-                failures.append("'\(name)' already exists in '\(destination.lastPathComponent)'.")
-                continue
-            }
-            do {
-                if operation == .copy {
-                    try fileManager.copyItem(at: source, to: target)
-                } else {
-                    try fileManager.moveItem(at: source, to: target)
-                }
-            } catch {
-                failures.append("'\(name)': \(error.localizedDescription)")
-            }
-        }
-
-        if !failures.isEmpty {
-            let alert = NSAlert()
-            alert.messageText = operation == .copy ? "Some items could not be copied" : "Some items could not be moved"
-            alert.informativeText = failures.prefix(8).joined(separator: "\n")
-                + (failures.count > 8 ? "\n… and \(failures.count - 8) more." : "")
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "OK")
-            if let window {
-                alert.beginSheetModal(for: window)
+        guard !urls.isEmpty else { return false }
+        let isCopy = operation == .copy
+        Task.detached(priority: .userInitiated) {
+            let options = FileOperationService.CopyMoveOptions(autoRenameOnConflict: false, allowClone: true)
+            let result: FileOperationService.OperationResult
+            if isCopy {
+                result = await FileOperationService.copy(items: urls, to: destination, options: options)
             } else {
-                alert.runModal()
+                result = await FileOperationService.move(items: urls, to: destination, options: options)
+            }
+
+            await MainActor.run {
+                if !result.failures.isEmpty {
+                    let title = isCopy ? L10n.text("Some items could not be copied") : L10n.text("Some items could not be moved")
+                    ErrorPresenter.present(failures: result.failures, title: title, window: window)
+                }
+
+                if let undo = result.undoRecord, let undoManager = window?.undoManager {
+                    undoManager.registerUndo(withTarget: undoManager) { _ in
+                        FileOperationService.undo(undo)
+                    }
+                    undoManager.setActionName(isCopy ? "Copy" : "Move")
+                }
             }
         }
-        return failures.isEmpty
-    }
-
-    private static func sameVolume(_ lhs: URL, _ rhs: URL) -> Bool {
-        let a = try? lhs.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier
-        let b = try? rhs.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier
-        guard let a = a ?? nil, let b = b ?? nil else { return true }
-        return a.isEqual(b)
+        return true
     }
 }

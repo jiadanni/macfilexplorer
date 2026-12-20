@@ -78,11 +78,11 @@ final class SettingsStore: SettingsStoreProtocol {
     private let defaults: UserDefaults
     private let delegates = NSHashTable<AnyObject>.weakObjects()
     private enum AdditionalKeys {
-        static let sidebarFixedWidth = "sidebarFixedWidth"
-        static let terminalIsVisible = "terminalIsVisible"
-        static let favoriteWidgetFolders = "FavoriteWidgetFolders"
-        static let storageAnalyzerLastScanPath = "StorageAnalyzerLastScanPath"
-        static let operationMetricsLog = "operationMetricsLog"
+        static let sidebarFixedWidth = UserDefaults.Keys.sidebarFixedWidth.rawValue
+        static let terminalIsVisible = UserDefaults.Keys.terminalIsVisible.rawValue
+        static let favoriteWidgetFolders = UserDefaults.Keys.favoriteWidgetFolders.rawValue
+        static let storageAnalyzerLastScanPath = UserDefaults.Keys.storageAnalyzerLastScanPath.rawValue
+        static let operationMetricsLog = UserDefaults.Keys.operationMetricsLog.rawValue
     }
 
     /// Initialize with a specific UserDefaults instance.
@@ -805,8 +805,8 @@ final class SettingsStore: SettingsStoreProtocol {
     /// Default: `[]` (will be populated by SidebarViewController logic if empty)
     /// Key: "SidebarFavorites"
     var sidebarFavorites: [String] {
-        get { defaults.array(forKey: "SidebarFavorites") as? [String] ?? [] }
-        set { defaults.set(newValue, forKey: "SidebarFavorites") }
+        get { defaults.array(forKey: UserDefaults.Keys.sidebarFavorites.rawValue) as? [String] ?? [] }
+        set { defaults.set(newValue, forKey: UserDefaults.Keys.sidebarFavorites.rawValue) }
     }
     
     // MARK: - Permissions Management
@@ -897,9 +897,9 @@ final class SettingsStore: SettingsStoreProtocol {
     /// Custom folder colors.
     /// Key: "GlobalFolderColors"
     var folderColors: [String: String] {
-        get { defaults.dictionary(forKey: "GlobalFolderColors") as? [String: String] ?? [:] }
+        get { defaults.dictionary(forKey: UserDefaults.Keys.globalFolderColors.rawValue) as? [String: String] ?? [:] }
         set { 
-            defaults.set(newValue, forKey: "GlobalFolderColors") 
+            defaults.set(newValue, forKey: UserDefaults.Keys.globalFolderColors.rawValue) 
             notifyDelegates { $0.settingsStoreDidUpdateGlobalFolderColor(self) }
         }
     }
@@ -952,7 +952,6 @@ final class SettingsStore: SettingsStoreProtocol {
         defaults.set(value, forKey: key)
     }
 
-    
     func removeValue(forKey key: String) {
         defaults.removeObject(forKey: key)
     }
@@ -969,7 +968,10 @@ final class SettingsStore: SettingsStoreProtocol {
 /// uncatchable Objective-C exception for them.
 enum SettingsPortability {
     /// Keys stored outside `UserDefaults.Keys` that are still user preferences.
-    static let additionalKeys: [String] = ["SidebarFavorites", "GlobalFolderColors"]
+    static let additionalKeys: [String] = [
+        UserDefaults.Keys.sidebarFavorites.rawValue,
+        UserDefaults.Keys.globalFolderColors.rawValue
+    ]
 
     /// Permission state is deliberately never exported or imported.
     private static let excludedKeys: Set<String> = [
@@ -981,7 +983,6 @@ enum SettingsPortability {
     static var allowedKeys: Set<String> {
         Set(UserDefaults.Keys.allCases.map { $0.rawValue })
             .subtracting(excludedKeys)
-            .union(additionalKeys)
     }
 
     private static let dataMarker = "__mfe_data_base64__"
@@ -1070,5 +1071,128 @@ enum SettingsPortability {
         default:
             return false
         }
+    }
+
+    // MARK: - Codable Snapshot Model
+
+    struct SettingsSnapshot: Codable {
+        let schemaVersion: Int
+        let values: [String: CodableSettingValue]
+
+        init(schemaVersion: Int = 1, values: [String: CodableSettingValue]) {
+            self.schemaVersion = schemaVersion
+            self.values = values
+        }
+    }
+
+    enum CodableSettingValue: Codable {
+        case string(String)
+        case bool(Bool)
+        case int(Int)
+        case double(Double)
+        case data(Data)
+        case stringArray([String])
+        case stringDictionary([String: String])
+
+        init?(anyValue: Any) {
+            switch anyValue {
+            case let s as String:
+                self = .string(s)
+            case let b as Bool:
+                self = .bool(b)
+            case let i as Int:
+                self = .int(i)
+            case let d as Double:
+                self = .double(d)
+            case let dt as Data:
+                self = .data(dt)
+            case let sa as [String]:
+                self = .stringArray(sa)
+            case let sd as [String: String]:
+                self = .stringDictionary(sd)
+            default:
+                return nil
+            }
+        }
+
+        var unwrappedValue: Any {
+            switch self {
+            case .string(let s): return s
+            case .bool(let b): return b
+            case .int(let i): return i
+            case .double(let d): return d
+            case .data(let dt): return dt
+            case .stringArray(let sa): return sa
+            case .stringDictionary(let sd): return sd
+            }
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if let b = try? container.decode(Bool.self) {
+                self = .bool(b)
+            } else if let i = try? container.decode(Int.self) {
+                self = .int(i)
+            } else if let d = try? container.decode(Double.self) {
+                self = .double(d)
+            } else if let s = try? container.decode(String.self) {
+                self = .string(s)
+            } else if let dt = try? container.decode(Data.self) {
+                self = .data(dt)
+            } else if let sa = try? container.decode([String].self) {
+                self = .stringArray(sa)
+            } else if let sd = try? container.decode([String: String].self) {
+                self = .stringDictionary(sd)
+            } else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported CodableSettingValue")
+            }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case .string(let s): try container.encode(s)
+            case .bool(let b): try container.encode(b)
+            case .int(let i): try container.encode(i)
+            case .double(let d): try container.encode(d)
+            case .data(let dt): try container.encode(dt)
+            case .stringArray(let sa): try container.encode(sa)
+            case .stringDictionary(let sd): try container.encode(sd)
+            }
+        }
+    }
+
+    /// Creates a strongly-typed Codable snapshot of all allowed settings.
+    static func createSnapshot(from store: SettingsStoreProtocol) -> SettingsSnapshot {
+        var values: [String: CodableSettingValue] = [:]
+        for key in allowedKeys {
+            if let raw = store.value(forKey: key), let val = CodableSettingValue(anyValue: raw) {
+                values[key] = val
+            }
+        }
+        return SettingsSnapshot(schemaVersion: 1, values: values)
+    }
+
+    /// Applies a Codable snapshot to the store.
+    @discardableResult
+    static func applySnapshot(_ snapshot: SettingsSnapshot, to store: SettingsStoreProtocol) -> (applied: [String], ignored: [String]) {
+        let allowed = allowedKeys
+        var applied: [String] = []
+        var ignored: [String] = []
+
+        for (key, val) in snapshot.values {
+            guard allowed.contains(key) else {
+                ignored.append(key)
+                continue
+            }
+            let raw = val.unwrappedValue
+            if isCompatible(raw, with: store.value(forKey: key)) {
+                store.setValue(raw, forKey: key)
+                applied.append(key)
+            } else {
+                ignored.append(key)
+            }
+        }
+        return (applied, ignored)
     }
 }

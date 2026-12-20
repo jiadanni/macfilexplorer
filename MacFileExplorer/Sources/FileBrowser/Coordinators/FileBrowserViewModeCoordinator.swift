@@ -88,7 +88,7 @@ final class FileBrowserViewModeCoordinator {
         }
 
         guard let collectionView = owner.collectionView,
-              let _ = owner.collectionViewScrollView else {
+              owner.collectionViewScrollView != nil else {
             debugLog("Error: CollectionView not properly initialized")
             return
         }

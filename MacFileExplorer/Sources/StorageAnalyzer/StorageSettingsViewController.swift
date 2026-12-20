@@ -110,8 +110,8 @@ class StorageSettingsViewController: NSViewController {
         
         1. Open System Settings
         2. Go to Privacy & Security → Full Disk Access
-        3. Click the + button and add MacFileExplorer
-        4. Restart MacFileExplorer
+        3. Click the + button and add \(AppConfig.appName)
+        4. Restart \(AppConfig.appName)
         
         After enabling FDA, the analyzer will automatically scan your entire system.
         """)

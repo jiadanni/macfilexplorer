@@ -1,27 +1,22 @@
 # MacFileExplorer Documentation Index
 
-This index covers the current architectural guidelines, active issue tracking, and development standards for the MacFileExplorer project.
+This index lists the active architecture, convention, and review documents for MacFileExplorer.
 
 ---
 
-## 🚀 Active Project Tracking
-- **[todo.md](todo.md)**: Main feature backlog and task list.
-- **[OUTSTANDING_ISSUES.md](OUTSTANDING_ISSUES.md)**: Detailed technical debt and bug tracking from current reviews.
-- **[STRUCTURED_PROJECT_REVIEW_2026.md](STRUCTURED_PROJECT_REVIEW_2026.md)**: The latest comprehensive architectural and code quality analysis.
+## Architecture & Conventions
+- **[../README.md](../README.md)**: User guide, build/test instructions, and module layout.
+- **[../Agents.md](../Agents.md)**: AI assistant context, workflow rules, and coding standards.
+- **[architecture.md](architecture.md)**: High-level overview of communication and state architecture.
+- **[CONVENTIONS.md](CONVENTIONS.md)**: Consolidated DI, state/SSOT, naming, `SettingsStore`, and testing standards.
+- **[ADR-001-CoordinatorPattern.md](ADR-001-CoordinatorPattern.md)**: Architectural decision record for adopting the Coordinator pattern.
 
-## 🏗️ Architecture & Design Patterns
-- **[architecture.md](architecture.md)**: High-level overview of the application architecture.
-- **[ADR-001-CoordinatorPattern.md](ADR-001-CoordinatorPattern.md)**: The architectural decision record for adopting the Coordinator pattern.
-- **[DI_STRATEGY.md](DI_STRATEGY.md)**: Strategy and guidelines for Dependency Injection in the codebase.
-- **[STATE_MANAGEMENT_BEST_PRACTICES.md](STATE_MANAGEMENT_BEST_PRACTICES.md)**: Best practices for managing state and ensuring a Single Source of Truth (SSOT).
-- **[STATE_SYNC_QUICK_REFERENCE.md](STATE_SYNC_QUICK_REFERENCE.md)**: Cheat sheet for state synchronization patterns.
-- **[STATE_VARIABLES_REFERENCE.md](STATE_VARIABLES_REFERENCE.md)**: Comprehensive guide to important state variables and their intended SSOT.
+## Reviews & Tracking
+- **[REVIEW_SECURITY_PERFORMANCE_CONCEPTS.md](REVIEW_SECURITY_PERFORMANCE_CONCEPTS.md)**: Security, performance, and conceptual review with current remediation status.
+- **[todo.md](todo.md)**: Active feature backlog and task list.
 
-## 📏 Standards & Guides
-- **[API_NAMING_GUIDE.md](API_NAMING_GUIDE.md)**: Detailed standards for naming APIs and variables.
-- **[NAMING_CONVENTION_STANDARDS.md](NAMING_CONVENTION_STANDARDS.md)**: High-level naming conventions (e.g., Delegate vs Observer).
-- **[SETTINGS_STORE_GROUPS_USAGE.md](SETTINGS_STORE_GROUPS_USAGE.md)**: Documentation on how to use the grouped SettingsStore pattern.
-- **[TESTING_RECOMMENDATIONS.md](TESTING_RECOMMENDATIONS.md)**: Guidelines and recommendations for improving test coverage.
-
-## 🤖 AI Assistant Context
-- **[claude.md](claude.md)**: Guidelines and context for AI assistants working on this project.
+## Archive
+Superseded guides and resolved issue logs are kept in `docs/archive/` for historical reference:
+- `archive/OUTSTANDING_ISSUES.md` (all items resolved)
+- `archive/STRUCTURED_PROJECT_REVIEW_2026.md`
+- `archive/API_NAMING_GUIDE.md`, `archive/DI_STRATEGY.md`, `archive/NAMING_CONVENTION_STANDARDS.md`, `archive/SETTINGS_STORE_GROUPS_USAGE.md`, `archive/STATE_MANAGEMENT_BEST_PRACTICES.md`, `archive/STATE_SYNC_QUICK_REFERENCE.md`, `archive/STATE_VARIABLES_REFERENCE.md`, `archive/TESTING_RECOMMENDATIONS.md`

@@ -17,6 +17,8 @@ final class FileBrowserColumnCoordinator: NSObject, NSBrowserDelegate {
         delegate?.settings ?? SettingsStore.shared
     }
     
+    private var loadingItems = Set<ObjectIdentifier>()
+
     // MARK: - NSBrowserDelegate
     
     func rootItem(for browser: NSBrowser) -> Any? {
@@ -26,7 +28,7 @@ final class FileBrowserColumnCoordinator: NSObject, NSBrowserDelegate {
     func browser(_ browser: NSBrowser, numberOfChildrenOfItem item: Any?) -> Int {
         guard let fileItem = (item as? FileItem) ?? delegate?.rootItem else { return 0 }
         if fileItem.needsChildLoading {
-            fileItem.loadChildren(showsHiddenFiles: delegate?.showsHiddenFiles ?? false)
+            triggerAsyncLoad(for: fileItem, in: browser)
         }
         return fileItem.children?.count ?? 0
     }
@@ -35,10 +37,25 @@ final class FileBrowserColumnCoordinator: NSObject, NSBrowserDelegate {
         guard let fileItem = (item as? FileItem) ?? delegate?.rootItem else {
             return item as Any
         }
+        if fileItem.needsChildLoading {
+            triggerAsyncLoad(for: fileItem, in: browser)
+        }
         if let child = fileItem.children?.safe(at: index) {
             return child
         }
         return fileItem
+    }
+
+    private func triggerAsyncLoad(for fileItem: FileItem, in browser: NSBrowser) {
+        let id = ObjectIdentifier(fileItem)
+        guard !loadingItems.contains(id) else { return }
+        loadingItems.insert(id)
+        let showsHidden = delegate?.showsHiddenFiles ?? false
+        Task { @MainActor [weak self, weak browser] in
+            await fileItem.loadChildrenAsync(showsHiddenFiles: showsHidden)
+            self?.loadingItems.remove(id)
+            browser?.reloadColumn(browser?.selectedColumn ?? 0)
+        }
     }
     
     func browser(_ browser: NSBrowser, isLeafItem item: Any?) -> Bool {
@@ -89,10 +106,8 @@ final class FileBrowserColumnCoordinator: NSObject, NSBrowserDelegate {
         let location = browser.convert(point, from: nil)
         let totalColumns = browser.numberOfVisibleColumns
         if totalColumns > 0 {
-            for column in 0..<totalColumns {
-                if browser.frame(ofColumn: column).contains(location) {
-                    return column
-                }
+            for column in 0..<totalColumns where browser.frame(ofColumn: column).contains(location) {
+                return column
             }
         }
         return -1

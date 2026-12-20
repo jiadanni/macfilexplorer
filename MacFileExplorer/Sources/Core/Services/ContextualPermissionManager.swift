@@ -21,7 +21,7 @@ class ContextualPermissionManager {
         // Show explanation alert
         let alert = NSAlert()
         alert.messageText = "Access \(folder.lastPathComponent) Folder"
-        alert.informativeText = "\(reason)\n\nFounder does not access your files without your direct instruction."
+        alert.informativeText = "\(reason)\n\n\(AppConfig.appName) does not access your files without your direct instruction."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Grant Access")
         alert.addButton(withTitle: "Cancel")
@@ -55,7 +55,7 @@ class ContextualPermissionManager {
         // Show explanation
         let alert = NSAlert()
         alert.messageText = "Add a Favorite Folder"
-        alert.informativeText = "To monitor and quickly open this favorite folder, Founder needs permission to access it."
+        alert.informativeText = "To monitor and quickly open this favorite folder, \(AppConfig.appName) needs permission to access it."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
@@ -90,9 +90,9 @@ class ContextualPermissionManager {
 
         Steps:
         1. Click "Open System Preferences"
-        2. Find "Founder" in the list
+        2. Find "\(AppConfig.appName)" in the list
         3. Toggle the switch to ON
-        4. Restart Founder
+        4. Restart \(AppConfig.appName)
 
         This allows the app to scan your entire disk to find what's taking up space.
         """

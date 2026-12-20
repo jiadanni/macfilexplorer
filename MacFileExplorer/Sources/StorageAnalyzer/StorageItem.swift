@@ -9,7 +9,13 @@ import Foundation
 
 /// Represents a file or folder in the storage analysis tree
 class StorageItem {
-    let fileItem: FileItem
+    private var _fileItem: FileItem?
+    var fileItem: FileItem {
+        if let item = _fileItem { return item }
+        let item = FileItem(url: url)
+        _fileItem = item
+        return item
+    }
     let url: URL
     let name: String
     let isDirectory: Bool
@@ -45,7 +51,7 @@ class StorageItem {
     var isScanned: Bool = false
 
     init(fileItem: FileItem) {
-        self.fileItem = fileItem
+        self._fileItem = fileItem
         self.url = fileItem.url
         self.name = fileItem.name
         self.isDirectory = fileItem.isDirectory
@@ -55,6 +61,23 @@ class StorageItem {
         self.folderCount = 0
         self.category = StorageCategory.categorize(fileItem: fileItem)
         self.modificationDate = fileItem.modificationDate
+    }
+
+    /// Fast, lightweight initializer using prefetched URLResourceValues.
+    init(url: URL, resourceValues: URLResourceValues) {
+        self._fileItem = nil
+        self.url = url
+        self.name = url.lastPathComponent
+        let isDir = resourceValues.isDirectory ?? false
+        self.isDirectory = isDir
+        let allocated = resourceValues.totalFileAllocatedSize ?? resourceValues.fileAllocatedSize ?? resourceValues.fileSize ?? 0
+        let size = isDir ? 0 : Int64(allocated)
+        self.ownSize = size
+        self.totalSize = size
+        self.fileCount = isDir ? 0 : 1
+        self.folderCount = 0
+        self.category = StorageCategory.categorize(url: url, isDirectory: isDir)
+        self.modificationDate = resourceValues.contentModificationDate
     }
 
     /// Convenience initializer for direct URL
@@ -68,6 +91,30 @@ class StorageItem {
         children.append(child)
         child.parent = self
         updateSizeFromChild(child)
+    }
+
+    /// Updates parent totals for items not retained in the children array (e.g. below size threshold).
+    func addUnretainedChild(size: Int64, isDirectory: Bool, fileCount: Int = 1, folderCount: Int = 0) {
+        totalSize += size
+        self.fileCount += fileCount
+        self.folderCount += (isDirectory ? 1 : 0) + folderCount
+        parent?.addUnretainedChild(size: size, isDirectory: isDirectory, fileCount: fileCount, folderCount: folderCount)
+    }
+
+    /// Removes a child and adjusts totals up the tree.
+    func removeChild(_ child: StorageItem) {
+        if let idx = children.firstIndex(where: { $0.url == child.url }) {
+            children.remove(at: idx)
+            subtractSize(child.totalSize, fileCount: child.fileCount, folderCount: (child.isDirectory ? 1 : 0) + child.folderCount)
+            recalculatePercentages()
+        }
+    }
+
+    private func subtractSize(_ size: Int64, fileCount: Int, folderCount: Int) {
+        totalSize = max(0, totalSize - size)
+        self.fileCount = max(0, self.fileCount - fileCount)
+        self.folderCount = max(0, self.folderCount - folderCount)
+        parent?.subtractSize(size, fileCount: fileCount, folderCount: folderCount)
     }
 
     /// Updates this item's total size based on a child's size

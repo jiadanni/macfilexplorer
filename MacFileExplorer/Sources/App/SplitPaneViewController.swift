@@ -371,7 +371,6 @@ class SplitPaneViewController: NSSplitViewController, FileBrowserDelegate {
         togglePreviewPane()
     }
 
-
     func isShowingHiddenFiles() -> Bool {
         guard activePaneIndex < panes.count else { return false }
         return panes[activePaneIndex].isShowingHiddenFiles()

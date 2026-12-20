@@ -47,12 +47,14 @@ final class FileBrowserSelectionCoordinator {
         guard let delegate = delegate else { return [] }
 
         var items = selectionManager.selectedItems(
-            outlineView: delegate.outlineView,
-            collectionView: delegate.collectionView,
-            browserView: delegate.browserView,
-            fileItemForColumn: { [weak delegate] column in delegate?.fileItemForColumn(column) },
-            viewMode: delegate.currentViewMode,
-            rootItem: delegate.rootItem
+            in: FileBrowserSelectionManager.SelectionContext(
+                outlineView: delegate.outlineView,
+                collectionView: delegate.collectionView,
+                browserView: delegate.browserView,
+                fileItemForColumn: { [weak delegate] column in delegate?.fileItemForColumn(column) },
+                viewMode: delegate.currentViewMode,
+                rootItem: delegate.rootItem
+            )
         )
 
         if includeClickedRowFallback, items.isEmpty, delegate.currentViewMode == .list {

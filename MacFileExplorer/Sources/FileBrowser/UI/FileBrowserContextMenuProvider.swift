@@ -102,10 +102,8 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
         // Clean up separators
         cleanupMenu(menu)
         
-        for item in menu.items {
-            if item.action != nil {
-                item.target = self
-            }
+        for item in menu.items where item.action != nil {
+            item.target = self
         }
         
         menu.delegate = self
@@ -345,35 +343,28 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
     func renameItem(_ item: FileItem, to newName: String) {
         guard newName != item.name else { return }
 
-        let source = item.url
-        let destination = source.deletingLastPathComponent().appendingPathComponent(newName)
-
-        // A case-only rename on a case-insensitive volume "exists" as the very same file.
-        let isSameFile: Bool = {
-            guard let a = FileSystemHelpers.fileID(for: source), let b = FileSystemHelpers.fileID(for: destination) else { return false }
-            return a == b
-        }()
-        if FileOperation.sourceKind(at: destination) != .missing && !isSameFile {
-            delegate?.showError("An item named '\(newName)' already exists in this folder.")
-            return
-        }
-
-        if SettingsStore.shared.warnOnExtensionChange, !item.isDirectory,
+        if settings.warnOnExtensionChange, !item.isDirectory,
            (item.name as NSString).pathExtension.lowercased() != (newName as NSString).pathExtension.lowercased() {
             let alert = NSAlert()
-            alert.messageText = "Change the file extension?"
+            alert.messageText = L10n.text("Change the file extension?")
             alert.informativeText = "Changing the extension of '\(item.name)' may make it open in a different app or stop opening at all."
             alert.alertStyle = .warning
-            alert.addButton(withTitle: "Rename")
-            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: L10n.text("Rename"))
+            alert.addButton(withTitle: L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
 
         do {
-            try FileManager.default.moveItem(at: source, to: destination)
+            let (_, undoRecord) = try FileOperationService.rename(item: item.url, to: newName)
+            if let window = delegate?.getView().window, let undoManager = window.undoManager {
+                undoManager.registerUndo(withTarget: undoManager) { _ in
+                    FileOperationService.undo(undoRecord)
+                }
+                undoManager.setActionName(L10n.text("Rename"))
+            }
             delegate?.refreshDirectory()
         } catch {
-            delegate?.showError("Failed to rename '\(item.name)': \(error.localizedDescription)")
+            delegate?.showError(error.localizedDescription)
         }
     }
     
@@ -398,12 +389,17 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
         guard let folderName = FileBrowserDialogHelper.showNewFolderDialog() else { return }
 
         let parent = resolveNewItemParent()
-        let newURL = parent.appendingPathComponent(folderName, isDirectory: true)
         do {
-            try FileManager.default.createDirectory(at: newURL, withIntermediateDirectories: false, attributes: nil)
+            let (_, undoRecord) = try FileOperationService.createFolder(in: parent, name: folderName)
+            if let window = delegate?.getView().window, let undoManager = window.undoManager {
+                undoManager.registerUndo(withTarget: undoManager) { _ in
+                    FileOperationService.undo(undoRecord)
+                }
+                undoManager.setActionName(L10n.text("New Folder"))
+            }
             delegate?.refreshDirectory()
         } catch {
-            delegate?.showError("Failed to create folder: \(error.localizedDescription)")
+            delegate?.showError(error.localizedDescription)
         }
     }
     
@@ -411,17 +407,17 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
         guard let fileName = FileBrowserDialogHelper.showNewFileDialog() else { return }
 
         let parent = resolveNewItemParent()
-        let newFileURL = parent.appendingPathComponent(fileName)
-        if FileManager.default.fileExists(atPath: newFileURL.path) {
-            delegate?.showError("A file named '\(fileName)' already exists.")
-            return
-        }
-
-        let created = FileManager.default.createFile(atPath: newFileURL.path, contents: Data(), attributes: nil)
-        if created {
+        do {
+            let (_, undoRecord) = try FileOperationService.createFile(in: parent, name: fileName)
+            if let window = delegate?.getView().window, let undoManager = window.undoManager {
+                undoManager.registerUndo(withTarget: undoManager) { _ in
+                    FileOperationService.undo(undoRecord)
+                }
+                undoManager.setActionName(L10n.text("New File"))
+            }
             delegate?.refreshDirectory()
-        } else {
-            delegate?.showError("Failed to create file '\(fileName)'.")
+        } catch {
+            delegate?.showError(error.localizedDescription)
         }
     }
     
@@ -478,8 +474,7 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
 
         for item in items {
             var tags = item.tags
-            if add { if !tags.contains(tag) { tags.append(tag) } }
-            else { tags.removeAll { $0 == tag } }
+            if add { if !tags.contains(tag) { tags.append(tag) } } else { tags.removeAll { $0 == tag } }
 
             do {
                 try (item.url as NSURL).setResourceValue(tags, forKey: .tagNamesKey)

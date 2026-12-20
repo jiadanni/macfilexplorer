@@ -25,30 +25,13 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
         case idle, preparing, creatingBrowser, ready, failed
     }
 
-    private var _browserSetupState: BrowserSetupState = .idle
-    private let browserLock = NSLock()
-
-    private var browserSetupState: BrowserSetupState {
-        get {
-            browserLock.lock()
-            defer { browserLock.unlock() }
-            return _browserSetupState
-        }
-        set {
-            browserLock.lock()
-            _browserSetupState = newValue
-            browserLock.unlock()
-#if DEBUG
-            debugLog("DEBUG: browserSetupState -> \(newValue)")
-#endif
-        }
-    }
+    private var browserSetupState: BrowserSetupState = .idle
+    private var hasUserResizedNameColumn = false
+    private var lastNavigatedDirectory: URL?
 
     private func transitionBrowserState(from: BrowserSetupState, to: BrowserSetupState) -> Bool {
-        browserLock.lock()
-        defer { browserLock.unlock() }
-        guard _browserSetupState == from else { return false }
-        _browserSetupState = to
+        guard browserSetupState == from else { return false }
+        browserSetupState = to
 #if DEBUG
         debugLog("DEBUG: browserSetupState -> \(to) (transitioned)")
 #endif
@@ -59,7 +42,6 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
     // Per-pane preview management
     var previewSplitView: NSSplitView?
 
-    
     /// Read-only computed property: preview visibility delegates to coordinator (SSOT)
     var previewVisible: Bool {
         return previewPaneCoordinator.isVisible
@@ -249,10 +231,25 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
         
         // Register as delegate
         settings.addDelegate(stateHandler)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleColumnDidResize(_:)),
+            name: NSTableView.columnDidResizeNotification,
+            object: outlineView
+        )
     }
 
     deinit {
         settings.removeDelegate(stateHandler)
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleColumnDidResize(_ notification: Notification) {
+        if let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn,
+           column.identifier.rawValue == AppConfig.ColumnID.name {
+            hasUserResizedNameColumn = true
+        }
     }
 
     override func loadView() {
@@ -297,7 +294,7 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
         
         for item in items {
             do {
-                let _ = try FileBrowserActionHelper.duplicate(item.url)
+                _ = try FileBrowserActionHelper.duplicate(item.url)
             } catch {
                 showError("Failed to duplicate '\(item.name)': \(error.localizedDescription)")
             }
@@ -363,22 +360,6 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
     func createHeaderColumnsMenu() -> NSMenu {
         return contextMenuProvider.createColumnVisibilityMenu(columns: outlineView.tableColumns)
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     private func currentActiveContentView() -> NSView? {
         return displayController.currentActiveContentView()
@@ -480,7 +461,7 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
         hiddenFilesCoordinator.toggleVisibility()
     }
     func showsHiddenFilesState() -> Bool {
-        return showsHiddenFiles
+        return isShowingHiddenFiles()
     }
 
     func isShowingHiddenFiles() -> Bool {
@@ -564,7 +545,8 @@ extension FileBrowserViewController {
     /// Resizes the Name column to fit the widest filename in the current directory,
     /// including the file icon and outline indentation, so nothing is clipped on load.
     func autoSizeNameColumn() {
-        guard currentViewMode == .list,
+        guard !hasUserResizedNameColumn,
+              currentViewMode == .list,
               let nameColumn = outlineView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(AppConfig.ColumnID.name))
         else { return }
 
@@ -621,14 +603,14 @@ extension FileBrowserViewController: FileBrowserZoomCoordinatorDelegate {
 
 extension FileBrowserViewController: FileBrowserDataSourceDelegate {
     func dataSource(_ dataSource: FileBrowserDataSource, didLoadItems items: [FileItem]) {
-        // Data loaded, update UI. Filtering and sorting are handled by the data source.
-        // Actually, dataSource handles sort/filter on its data.
-        // But we need to update the views.
-        
-        // Wait, dataSource.rootItem.children are now ready.
-        // We just need to reload views.
         Task { @MainActor [weak self] in
             guard let self else { return }
+
+            // Preserve selection and scroll position across reloads
+            let selectedURLs = Set(self.selectionCoordinator.selectedItems().map { $0.url })
+            let outlineScroll = self.scrollView?.contentView.bounds.origin
+            let collectionScroll = self.collectionViewScrollView?.contentView.bounds.origin
+
             self.outlineView.reloadData()
             if self.currentViewMode == .icons || self.currentViewMode == .windowsList {
                 self.collectionView?.reloadData()
@@ -636,7 +618,44 @@ extension FileBrowserViewController: FileBrowserDataSourceDelegate {
                 self.browserView?.loadColumnZero()
             }
             
-            self.autoSizeNameColumn()
+            // Restore selection if any
+            if !selectedURLs.isEmpty {
+                if self.currentViewMode == .list {
+                    var selectedRowIndexes = IndexSet()
+                    for row in 0..<self.outlineView.numberOfRows {
+                        if let item = self.outlineView.item(atRow: row) as? FileItem, selectedURLs.contains(item.url) {
+                            selectedRowIndexes.insert(row)
+                        }
+                    }
+                    if !selectedRowIndexes.isEmpty {
+                        self.outlineView.selectRowIndexes(selectedRowIndexes, byExtendingSelection: false)
+                    }
+                } else if self.currentViewMode == .icons || self.currentViewMode == .windowsList, let cv = self.collectionView {
+                    var indexPathsToSelect = Set<IndexPath>()
+                    for (index, item) in items.enumerated() where selectedURLs.contains(item.url) {
+                        indexPathsToSelect.insert(IndexPath(item: index, section: 0))
+                    }
+                    if !indexPathsToSelect.isEmpty {
+                        cv.selectionIndexPaths = indexPathsToSelect
+                    }
+                }
+            }
+
+            // Restore scroll position
+            if let outlineScroll = outlineScroll, self.currentViewMode == .list {
+                self.scrollView?.contentView.scroll(to: outlineScroll)
+                self.scrollView?.reflectScrolledClipView(self.scrollView.contentView)
+            } else if let collectionScroll = collectionScroll, self.currentViewMode == .icons || self.currentViewMode == .windowsList {
+                self.collectionViewScrollView?.contentView.scroll(to: collectionScroll)
+                self.collectionViewScrollView?.reflectScrolledClipView(self.collectionViewScrollView.contentView)
+            }
+            
+            let isNewDirectory = self.lastNavigatedDirectory != dataSource.currentDirectory
+            self.lastNavigatedDirectory = dataSource.currentDirectory
+
+            if isNewDirectory && !self.hasUserResizedNameColumn {
+                self.autoSizeNameColumn()
+            }
             
             self.delegate?.directoryDidChange(self, to: dataSource.currentDirectory.path)
             self.selectionCoordinator.updateStatusBar()
@@ -652,15 +671,12 @@ extension FileBrowserViewController: FileBrowserDataSourceDelegate {
     }
 }
 
-
 // MARK: - FileBrowserContextMenuDelegate
 extension FileBrowserViewController {
     func performFileOperation(_ operation: FileOperationType, items: [URL], destination: URL?) {
         performFileOperation(operation, items: items, destination: destination, sourcePane: nil)
     }
     
-
-
     func getAllFolders() -> [URL] {
         // Return potentially relevant folders for move/copy
         return [FileManager.default.homeDirectoryForCurrentUser]

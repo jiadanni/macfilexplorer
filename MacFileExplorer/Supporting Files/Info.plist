@@ -6,12 +6,14 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
-	<key>CFBundleIconFile</key>
-	<string></string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+	</array>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
@@ -36,13 +38,11 @@
 	<string>MacFileExplorer needs access to your Documents folder to browse and manage your files.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>MacFileExplorer needs access to your Downloads folder to browse and manage your files.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>MacFileExplorer needs access to files on network volumes to browse and manage mounted shares.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>MacFileExplorer needs access to files on removable volumes to browse and manage external drives.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>MacFileExplorer needs access to your Photos library to browse and manage photos and videos it contains.</string>
-	<key>CFBundleDevelopmentRegion</key>
-	<string>en</string>
-	<key>CFBundleLocalizations</key>
-	<array>
-		<string>en</string>
-	</array>
 </dict>
 </plist>

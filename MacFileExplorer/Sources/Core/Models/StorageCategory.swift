@@ -69,6 +69,14 @@ enum StorageCategory: String, CaseIterable {
         return categorizeByExtension(pathExtension)
     }
 
+    /// Determines the category for a given URL and directory flag
+    static func categorize(url: URL, isDirectory: Bool) -> StorageCategory {
+        if isDirectory {
+            return categorizeDirectory(url: url)
+        }
+        return categorizeByExtension(url.pathExtension.lowercased())
+    }
+
     /// Categorizes a directory based on its path
     private static func categorizeDirectory(url: URL) -> StorageCategory {
         let path = url.path

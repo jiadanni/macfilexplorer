@@ -127,7 +127,6 @@ class SplitViewController: NSSplitViewController, SidebarDelegate, TabBarControl
                 addNewTab()
             }
 
-
         }
     }
 
@@ -235,7 +234,7 @@ class SplitViewController: NSSplitViewController, SidebarDelegate, TabBarControl
         super.splitViewDidResizeSubviews(notification)
         // Persist sidebar width only when the main split view (sidebar + content) resizes.
         guard notification.object as? NSSplitView === splitView else { return }
-        guard splitViewItems.count > 0 else { return }
+        guard !splitViewItems.isEmpty else { return }
         guard let firstItem = splitViewItems.safe(at: 0) else { return }
         let currentWidth = firstItem.viewController.view.frame.width
 

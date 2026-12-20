@@ -44,10 +44,8 @@ class MockPermissionsManager: PermissionsManaging {
     func ensureAccess(for url: URL) -> Bool {
         ensureAccessCalls.append(url)
         // Return true if the URL is under any granted directory
-        for granted in grantedDirectoriesURLs {
-            if url.path.hasPrefix(granted.path) {
-                return true
-            }
+        for granted in grantedDirectoriesURLs where url.path.hasPrefix(granted.path) {
+            return true
         }
         return !isSandboxedValue || grantedDirectoriesURLs.isEmpty
     }

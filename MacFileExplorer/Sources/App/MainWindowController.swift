@@ -93,8 +93,6 @@ class MainWindowController: NSWindowController, SplitViewControllerDelegate, Spl
         window?.makeKeyAndOrderFront(nil)
     }
 
-
-
     // MARK: - Public Methods
 
     func addNewTab() {

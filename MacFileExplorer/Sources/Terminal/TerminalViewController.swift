@@ -24,9 +24,9 @@ class TerminalViewController: NSViewController {
 
     // Shell session via PTY so output is line-buffered like a real terminal
     private var shellTask: Process?
-    private var masterFD: Int32 = -1
-    private var slaveFD: Int32 = -1
-    private var masterHandle: FileHandle?
+    private var primaryFD: Int32 = -1
+    private var secondaryFD: Int32 = -1
+    private var primaryHandle: FileHandle?
     private var outputTask: Task<Void, Never>?
     private var outputContinuation: AsyncStream<Data>.Continuation?
     /// Per-session secret carried by every OSC 133 marker the shell integration emits.
@@ -42,6 +42,9 @@ class TerminalViewController: NSViewController {
     private static let maxScrollbackUTF16 = 400_000
     private static let maxCommandHistory = 1000
     private(set) var lastSyncedDirectory: String?
+    /// Whether alternate screen buffer (e.g. vim, less, top) is currently active.
+    private(set) var isAlternateScreenActive = false
+    private var savedScrollbackAttributedString: NSAttributedString?
     /// Everything currently shown in the terminal view (for tests).
     var textViewStringForTesting: String { textView?.string ?? "" }
     private var inputBuffer = ""
@@ -68,6 +71,7 @@ class TerminalViewController: NSViewController {
     /// or a wedged foreground program), so the panel never goes permanently dark.
     private var suppressionTimeoutTask: Task<Void, Never>?
     private let suppressionTimeout: Duration = .seconds(2)
+    private let ptyWriteQueue = DispatchQueue(label: "com.macfileexplorer.terminal.write")
 
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 200))
@@ -205,7 +209,7 @@ class TerminalViewController: NSViewController {
 
     private func startShellSession() {
         // Guard against double-initialization - prevent file descriptor leaks
-        guard masterFD == -1 else {
+        guard primaryFD == -1 else {
             debugLog("[Terminal] Shell session already running, skipping start")
             return
         }
@@ -215,26 +219,26 @@ class TerminalViewController: NSViewController {
         appendOutput("Starting shell (\(shellPath))...\n", color: AppDesignSystem.Terminal.dimForeground)
 
         // Create PTY
-        var master: Int32 = -1
-        var slave: Int32 = -1
+        var primary: Int32 = -1
+        var secondary: Int32 = -1
         var win = winsize()
         win.ws_row = 40
         win.ws_col = 120
         win.ws_xpixel = 0
         win.ws_ypixel = 0
 
-        if openpty(&master, &slave, nil, nil, &win) != 0 {
+        if openpty(&primary, &secondary, nil, nil, &win) != 0 {
             appendOutput("Failed to create PTY\n", color: AppDesignSystem.Colors.error)
             return
         }
-        masterFD = master
-        slaveFD = slave
+        primaryFD = primary
+        secondaryFD = secondary
 
         // Disable echo at PTY level before starting shell to prevent setup commands from being visible
         var termios = Darwin.termios()
-        if tcgetattr(master, &termios) == 0 {
+        if tcgetattr(primary, &termios) == 0 {
             termios.c_lflag &= ~UInt(ECHO)
-            tcsetattr(master, TCSANOW, &termios)
+            tcsetattr(primary, TCSANOW, &termios)
         }
 
         let task = Process()
@@ -260,10 +264,10 @@ class TerminalViewController: NSViewController {
         task.environment = environment
         task.currentDirectoryURL = URL(fileURLWithPath: currentDirectory)
 
-        let slaveHandle = FileHandle(fileDescriptor: slave, closeOnDealloc: false)
-        task.standardInput = slaveHandle
-        task.standardOutput = slaveHandle
-        task.standardError = slaveHandle
+        let secondaryHandle = FileHandle(fileDescriptor: secondary, closeOnDealloc: false)
+        task.standardInput = secondaryHandle
+        task.standardOutput = secondaryHandle
+        task.standardError = secondaryHandle
 
         task.terminationHandler = { [weak self] proc in
             Task { @MainActor in
@@ -276,8 +280,8 @@ class TerminalViewController: NSViewController {
             shellTask = task
             // The child now holds its own copy of the slave end. Close ours so the
             // master sees EOF when the shell exits; otherwise the read loop never ends.
-            close(slaveFD)
-            slaveFD = -1
+            close(secondaryFD)
+            secondaryFD = -1
             startReadingPTY()
             appendOutput("Shell session started (\(shellPath))\n", color: AppDesignSystem.Colors.success)
             lastSyncedDirectory = currentDirectory
@@ -289,28 +293,28 @@ class TerminalViewController: NSViewController {
         } catch {
             appendOutput("Failed to start shell: \(error.localizedDescription)\n", color: AppDesignSystem.Colors.error)
             shellTask = nil
-            if masterFD >= 0 {
-                close(masterFD)
-                masterFD = -1
+            if primaryFD >= 0 {
+                close(primaryFD)
+                primaryFD = -1
             }
-            if slaveFD >= 0 {
-                close(slaveFD)
-                slaveFD = -1
+            if secondaryFD >= 0 {
+                close(secondaryFD)
+                secondaryFD = -1
             }
         }
     }
 
     private func startReadingPTY() {
-        guard masterFD >= 0 else { return }
+        guard primaryFD >= 0 else { return }
 
         // Make non-blocking
-        let flags = fcntl(masterFD, F_GETFL)
-        _ = fcntl(masterFD, F_SETFL, flags | O_NONBLOCK)
+        let flags = fcntl(primaryFD, F_GETFL)
+        _ = fcntl(primaryFD, F_SETFL, flags | O_NONBLOCK)
 
-        let handle = FileHandle(fileDescriptor: masterFD, closeOnDealloc: false)
-        masterHandle = handle
+        let handle = FileHandle(fileDescriptor: primaryFD, closeOnDealloc: false)
+        primaryHandle = handle
 
-        let stream = AsyncStream<Data> { [weak self] continuation in
+        let stream = AsyncStream<Data>(bufferingPolicy: .bufferingNewest(500)) { [weak self] continuation in
             Task { @MainActor [weak self] in
                 self?.outputContinuation = continuation
             }
@@ -341,6 +345,12 @@ class TerminalViewController: NSViewController {
             for await data in stream {
                 if Task.isCancelled { break }
                 pending.append(contentsOf: data)
+
+                // Coalesce rapid reads: yield small pause if more data might be immediately available
+                if pending.count < 16384 {
+                    try? await Task.sleep(nanoseconds: 8_000_000) // ~8ms debounce
+                }
+
                 let output = TerminalViewController.takeDecodableUTF8(from: &pending)
                 guard !output.isEmpty else { continue }
                 guard let self else { break }
@@ -368,6 +378,8 @@ class TerminalViewController: NSViewController {
                 cut = leadIndex
             }
         }
+        // Lenient UTF-8 decoding is intentional so non-UTF-8 PTY output renders with replacement chars instead of dropping the chunk.
+        // swiftlint:disable:next optional_data_string_conversion
         let output = String(decoding: buffer[0..<cut], as: UTF8.self)
         buffer.removeFirst(cut)
         return output
@@ -418,6 +430,24 @@ class TerminalViewController: NSViewController {
             } else {
                 // Sentinel not found yet in this chunk, discard all to keep UI clean.
                 return
+            }
+        }
+
+        // Check for alternate screen buffer switching (?1049h / ?1049l)
+        if text.contains("\u{1B}[?1049h") || text.contains("\u{1B}[?47h") || text.contains("\u{1B}[?1047h") {
+            if !isAlternateScreenActive {
+                isAlternateScreenActive = true
+                savedScrollbackAttributedString = textView.textStorage.map { NSAttributedString(attributedString: $0) }
+                textView.textStorage?.setAttributedString(NSAttributedString())
+            }
+        }
+        if text.contains("\u{1B}[?1049l") || text.contains("\u{1B}[?47l") || text.contains("\u{1B}[?1047l") {
+            if isAlternateScreenActive {
+                isAlternateScreenActive = false
+                if let saved = savedScrollbackAttributedString {
+                    textView.textStorage?.setAttributedString(saved)
+                    savedScrollbackAttributedString = nil
+                }
             }
         }
 
@@ -548,23 +578,23 @@ class TerminalViewController: NSViewController {
                         case 1:  // Bold
                             currentBold = true
                         case 22: currentBold = false
-                        case 30: currentColor = AppDesignSystem.Terminal.ANSI.black
-                        case 31: currentColor = AppDesignSystem.Terminal.ANSI.red
-                        case 32: currentColor = AppDesignSystem.Terminal.ANSI.green
-                        case 33: currentColor = AppDesignSystem.Terminal.ANSI.yellow
-                        case 34: currentColor = AppDesignSystem.Terminal.ANSI.blue
-                        case 35: currentColor = AppDesignSystem.Terminal.ANSI.magenta
-                        case 36: currentColor = AppDesignSystem.Terminal.ANSI.cyan
-                        case 37: currentColor = AppDesignSystem.Terminal.ANSI.white
+                        case 30: currentColor = AppDesignSystem.TerminalANSI.black
+                        case 31: currentColor = AppDesignSystem.TerminalANSI.red
+                        case 32: currentColor = AppDesignSystem.TerminalANSI.green
+                        case 33: currentColor = AppDesignSystem.TerminalANSI.yellow
+                        case 34: currentColor = AppDesignSystem.TerminalANSI.blue
+                        case 35: currentColor = AppDesignSystem.TerminalANSI.magenta
+                        case 36: currentColor = AppDesignSystem.TerminalANSI.cyan
+                        case 37: currentColor = AppDesignSystem.TerminalANSI.white
                         case 39: currentColor = AppDesignSystem.Terminal.foreground
-                        case 90: currentColor = AppDesignSystem.Terminal.ANSI.brightBlack
-                        case 91: currentColor = AppDesignSystem.Terminal.ANSI.brightRed
-                        case 92: currentColor = AppDesignSystem.Terminal.ANSI.brightGreen
-                        case 93: currentColor = AppDesignSystem.Terminal.ANSI.brightYellow
-                        case 94: currentColor = AppDesignSystem.Terminal.ANSI.brightBlue
-                        case 95: currentColor = AppDesignSystem.Terminal.ANSI.brightMagenta
-                        case 96: currentColor = AppDesignSystem.Terminal.ANSI.brightCyan
-                        case 97: currentColor = AppDesignSystem.Terminal.ANSI.brightWhite
+                        case 90: currentColor = AppDesignSystem.TerminalANSI.brightBlack
+                        case 91: currentColor = AppDesignSystem.TerminalANSI.brightRed
+                        case 92: currentColor = AppDesignSystem.TerminalANSI.brightGreen
+                        case 93: currentColor = AppDesignSystem.TerminalANSI.brightYellow
+                        case 94: currentColor = AppDesignSystem.TerminalANSI.brightBlue
+                        case 95: currentColor = AppDesignSystem.TerminalANSI.brightMagenta
+                        case 96: currentColor = AppDesignSystem.TerminalANSI.brightCyan
+                        case 97: currentColor = AppDesignSystem.TerminalANSI.brightWhite
                         case 38, 48:
                             // Extended colour: 38;5;<n> / 38;2;<r>;<g>;<b> (48 = background, which
                             // this view does not draw). Consume the parameters so they are not
@@ -743,7 +773,7 @@ class TerminalViewController: NSViewController {
     }
 
     private static func xterm256Color(_ n: Int) -> NSColor {
-        let ansi = AppDesignSystem.Terminal.ANSI.self
+        let ansi = AppDesignSystem.TerminalANSI.self
         let base: [NSColor] = [ansi.black, ansi.red, ansi.green, ansi.yellow, ansi.blue, ansi.magenta, ansi.cyan, ansi.white,
                                ansi.brightBlack, ansi.brightRed, ansi.brightGreen, ansi.brightYellow,
                                ansi.brightBlue, ansi.brightMagenta, ansi.brightCyan, ansi.brightWhite]
@@ -771,25 +801,27 @@ class TerminalViewController: NSViewController {
     }
 
     private func writeToShell(_ text: String) {
-        guard masterFD >= 0, let data = text.data(using: .utf8) else { return }
-        let fd = masterFD
-        data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var offset = 0
-            var retries = 0
-            // The master is non-blocking: handle partial writes and a full PTY buffer
-            // instead of silently dropping the rest of the input.
-            while offset < raw.count {
-                let written = write(fd, base.advanced(by: offset), raw.count - offset)
-                if written > 0 {
-                    offset += written
-                    retries = 0
-                } else if written < 0, errno == EINTR || errno == EAGAIN, retries < 200 {
-                    retries += 1
-                    usleep(1000)
-                } else {
-                    debugLog("[Terminal] write to PTY failed: \(String(cString: strerror(errno)))")
-                    break
+        guard primaryFD >= 0, let data = text.data(using: .utf8) else { return }
+        let fd = primaryFD
+        ptyWriteQueue.async {
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var offset = 0
+                var retries = 0
+                // The master is non-blocking: handle partial writes and a full PTY buffer
+                // instead of silently dropping the rest of the input.
+                while offset < raw.count {
+                    let written = write(fd, base.advanced(by: offset), raw.count - offset)
+                    if written > 0 {
+                        offset += written
+                        retries = 0
+                    } else if written < 0, errno == EINTR || errno == EAGAIN, retries < 200 {
+                        retries += 1
+                        usleep(1000)
+                    } else {
+                        debugLog("[Terminal] write to PTY failed: \(String(cString: strerror(errno)))")
+                        break
+                    }
                 }
             }
         }
@@ -801,8 +833,11 @@ class TerminalViewController: NSViewController {
         let text = textView.string as NSString
         let end = min(promptLocation, text.length)
         guard end > 0 else { return false }
-        let head = text.substring(to: end)
-        return Self.looksLikeSecretPrompt(head.components(separatedBy: "\n").last ?? head)
+        let searchRange = NSRange(location: 0, length: end)
+        let nlRange = text.rangeOfCharacter(from: .newlines, options: .backwards, range: searchRange)
+        let lastLineStart = nlRange.location == NSNotFound ? 0 : nlRange.location + 1
+        let lastLine = text.substring(with: NSRange(location: lastLineStart, length: end - lastLineStart))
+        return Self.looksLikeSecretPrompt(lastLine)
     }
 
     /// Heuristic for lines such as `[sudo] password for me:` or `Enter passphrase:`.
@@ -814,14 +849,28 @@ class TerminalViewController: NSViewController {
 
     /// Sends a raw control byte (Ctrl-C = 0x03, Ctrl-D = 0x04, Ctrl-Z = 0x1A) to the shell.
     func sendControlByte(_ byte: UInt8) {
-        guard masterFD >= 0 else { return }
+        guard primaryFD >= 0 else { return }
         secretInput = ""
         let nsText = textView.string as NSString
         let pendingInput = promptLocation <= nsText.length ? nsText.substring(from: promptLocation) : ""
         if byte == 0x04, isAtPrompt, !pendingInput.isEmpty { return } // Ctrl-D only ends an empty line
         if byte == 0x03, isAtPrompt, !pendingInput.isEmpty { replaceCurrentInput(with: "") }
+
+        // Deliver signal directly to the foreground process group on the PTY
+        if byte == 0x03 { // SIGINT (Ctrl-C)
+            let pgrp = tcgetpgrp(primaryFD)
+            if pgrp > 0 {
+                kill(-pgrp, SIGINT)
+            }
+        } else if byte == 0x1A { // SIGTSTP (Ctrl-Z)
+            let pgrp = tcgetpgrp(primaryFD)
+            if pgrp > 0 {
+                kill(-pgrp, SIGTSTP)
+            }
+        }
+
         var value = byte
-        _ = write(masterFD, &value, 1)
+        _ = write(primaryFD, &value, 1)
     }
 
     private func terminateShellSession() {
@@ -831,8 +880,8 @@ class TerminalViewController: NSViewController {
         outputTask = nil
         outputContinuation?.finish()
         outputContinuation = nil
-        masterHandle?.readabilityHandler = nil
-        masterHandle = nil
+        primaryHandle?.readabilityHandler = nil
+        primaryHandle = nil
 
         if let task = shellTask, task.isRunning {
             // Closing a terminal hangs up the shell (interactive shells ignore SIGTERM);
@@ -842,14 +891,14 @@ class TerminalViewController: NSViewController {
         }
         shellTask = nil
 
-        if slaveFD >= 0 {
-            close(slaveFD)
-            slaveFD = -1
+        if secondaryFD >= 0 {
+            close(secondaryFD)
+            secondaryFD = -1
         }
 
-        if masterFD >= 0 {
-            close(masterFD)
-            masterFD = -1
+        if primaryFD >= 0 {
+            close(primaryFD)
+            primaryFD = -1
         }
     }
 
@@ -1132,7 +1181,7 @@ add-zsh-hook preexec mfe_preexec
     }
 
     private func updatePTYSize() {
-        guard masterFD >= 0 else { return }
+        guard primaryFD >= 0 else { return }
         
         // Calculate rows and columns based on view size and font
         let font = AppDesignSystem.Typography.monospace()
@@ -1158,7 +1207,7 @@ add-zsh-hook preexec mfe_preexec
         
         // Use TIOCSWINSZ to update the PTY window size
         // Note: TIOCSWINSZ is usually defined in sys/ioctl.h
-        if ioctl(masterFD, TIOCSWINSZ, &win) == -1 {
+        if ioctl(primaryFD, TIOCSWINSZ, &win) == -1 {
             debugLog("TerminalViewController: Failed to update PTY size via ioctl: \(String(cString: strerror(errno)))")
         } else {
             debugLog("TerminalViewController: Updated PTY size to \(cols)x\(rows)")
@@ -1253,7 +1302,14 @@ extension TerminalViewController: NSTextViewDelegate {
             // If already past history (historyIndex >= commandHistory.count), stay there
             return true
         } else if commandSelector == #selector(NSResponder.insertTab(_:)) {
-            writeToShell("\t")
+            // Synchronize uncommitted typed line with ZLE before sending tab for completion
+            let fullText = textView.string as NSString
+            let currentInput = fullText.substring(from: promptLocation)
+            if !currentInput.isEmpty {
+                writeToShell(currentInput + "\t")
+            } else {
+                writeToShell("\t")
+            }
             return true
         }
         return false

@@ -9,23 +9,32 @@ final class FileBrowserSelectionManager {
         return outlineView.item(atRow: row) as? FileItem
     }
 
-    func selectedItems(outlineView: NSOutlineView?, collectionView: NSCollectionView?, browserView: NSBrowser?, fileItemForColumn: ((Int) -> FileItem?)?, viewMode: ViewMode, rootItem: FileItem?) -> [FileItem] {
-        switch viewMode {
+    struct SelectionContext {
+        let outlineView: NSOutlineView?
+        let collectionView: NSCollectionView?
+        let browserView: NSBrowser?
+        let fileItemForColumn: ((Int) -> FileItem?)?
+        let viewMode: ViewMode
+        let rootItem: FileItem?
+    }
+
+    func selectedItems(in context: SelectionContext) -> [FileItem] {
+        switch context.viewMode {
         case .list:
-            guard let outlineView else { return [] }
+            guard let outlineView = context.outlineView else { return [] }
             return outlineView.selectedRowIndexes.compactMap { idx in
                 outlineView.item(atRow: idx) as? FileItem
             }
         case .icons, .windowsList:
-            guard let collectionView, let children = rootItem?.children else { return [] }
+            guard let collectionView = context.collectionView, let children = context.rootItem?.children else { return [] }
             return collectionView.selectionIndexes.compactMap { index in
                 guard index >= 0, index < children.count else { return nil }
                 return children[index]
             }
         case .columns:
             guard
-                let browserView,
-                let resolver = fileItemForColumn
+                let browserView = context.browserView,
+                let resolver = context.fileItemForColumn
             else { return [] }
 
             let selectedColumn = browserView.selectedColumn

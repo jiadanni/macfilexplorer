@@ -69,8 +69,47 @@ final class IconCache {
         grayscaleCache.removeAllObjects()
     }
 
+    private static let specialDirectoryURLs: Set<URL> = {
+        let manager = FileManager.default
+        let searchPaths: [FileManager.SearchPathDirectory] = [
+            .applicationDirectory, .demoApplicationDirectory, .developerApplicationDirectory,
+            .adminApplicationDirectory, .libraryDirectory, .userDirectory, .documentationDirectory,
+            .documentDirectory, .coreServiceDirectory, .desktopDirectory, .cachesDirectory,
+            .applicationSupportDirectory, .downloadsDirectory, .moviesDirectory, .musicDirectory,
+            .picturesDirectory, .sharedPublicDirectory, .trashDirectory
+        ]
+        var urls = Set<URL>()
+        for domain in [FileManager.SearchPathDomainMask.userDomainMask, .localDomainMask, .systemDomainMask] {
+            for path in searchPaths {
+                if let url = manager.urls(for: path, in: domain).first {
+                    urls.insert(url.standardizedFileURL)
+                }
+            }
+        }
+        return urls
+    }()
+
+    private func isSpecialOrCustomDirectory(_ url: URL) -> Bool {
+        let standardURL = url.standardizedFileURL
+        if Self.specialDirectoryURLs.contains(standardURL) || url.pathComponents.count <= 3 {
+            return true
+        }
+        if ColorManager.shared.getColor(forFolderName: url.lastPathComponent) != nil {
+            return true
+        }
+        // Custom Finder icon marker
+        let customIconPath = url.appendingPathComponent("Icon\r").path
+        if FileManager.default.fileExists(atPath: customIconPath) {
+            return true
+        }
+        return false
+    }
+
     private func cacheKey(for url: URL, isDirectory: Bool, isPackage: Bool) -> String {
         if isDirectory {
+            if isSpecialOrCustomDirectory(url) {
+                return "path:\(url.path)"
+            }
             return "dir"
         }
         let ext = url.pathExtension.lowercased()

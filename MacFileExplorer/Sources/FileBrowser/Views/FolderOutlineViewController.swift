@@ -31,8 +31,13 @@ class FolderOutlineViewController: NSViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         rootItem = FileItem(url: URL(fileURLWithPath: "/"))
-        rootItem.loadChildren(showsHiddenFiles: false)
-        outlineView.reloadData()
+        Task { [weak self] in
+            guard let self = self else { return }
+            await self.rootItem.loadChildrenAsync(showsHiddenFiles: false)
+            await MainActor.run {
+                self.outlineView.reloadData()
+            }
+        }
     }
     
     private func setupUI() {
@@ -126,11 +131,9 @@ class FolderOutlineViewController: NSViewController {
     
     private func continueExpandingPath(pathComponents: [URL], currentItem: FileItem, targetURL: URL, index: Int) {
         if let children = currentItem.children {
-            for child in children {
-                if child.url == targetURL {
-                    expandAndSelectPath(pathComponents: pathComponents, currentItem: child, index: index + 1)
-                    return
-                }
+            for child in children where child.url == targetURL {
+                expandAndSelectPath(pathComponents: pathComponents, currentItem: child, index: index + 1)
+                return
             }
         }
         
@@ -261,7 +264,14 @@ extension FolderOutlineViewController: NSOutlineViewDataSource, NSOutlineViewDel
     
     func outlineViewItemWillExpand(_ notification: Notification) {
         guard let expandedItem = notification.userInfo?["NSObject"] as? FileItem else { return }
-        expandedItem.loadChildren(showsHiddenFiles: false)
+        if expandedItem.needsChildLoading {
+            Task { [weak self] in
+                await expandedItem.loadChildrenAsync(showsHiddenFiles: false)
+                await MainActor.run {
+                    self?.outlineView.reloadItem(expandedItem, reloadChildren: true)
+                }
+            }
+        }
     }
     
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
@@ -279,8 +289,12 @@ extension FolderOutlineViewController: NSOutlineViewDataSource, NSOutlineViewDel
 
         let succeeded = FileDropTransfer.perform(operation, urls: urls, into: targetItem.url, window: outlineView.window)
         // Refresh even after a partial failure: earlier items may already have been transferred.
-        targetItem.loadChildren(showsHiddenFiles: false)
-        outlineView.reloadItem(targetItem, reloadChildren: true)
+        Task { [weak self] in
+            await targetItem.loadChildrenAsync(showsHiddenFiles: false)
+            await MainActor.run {
+                self?.outlineView.reloadItem(targetItem, reloadChildren: true)
+            }
+        }
         return succeeded
     }
 }
