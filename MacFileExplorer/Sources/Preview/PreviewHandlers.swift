@@ -118,7 +118,7 @@ class ImagePreviewHandler: PreviewHandler {
         ]
         
         if let cgImage = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary) {
-            return NSImage(cgImage: cgImage, size: NSZeroSize)
+            return NSImage(cgImage: cgImage, size: NSSize.zero)
         }
         return nil
     }
@@ -251,7 +251,11 @@ class TextPreviewHandler: PreviewHandler {
         if data.contains(0) && !(data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])) {
             return nil // binary content
         }
-        if truncated { return String(decoding: data, as: UTF8.self) }
+        if truncated {
+            // Lenient UTF-8 decoding is intentional: truncated prefixes may split a multi-byte character.
+            // swiftlint:disable:next optional_data_string_conversion
+            return String(decoding: data, as: UTF8.self)
+        }
         if let text = String(data: data, encoding: .utf8) { return text }
         if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
             return String(data: data, encoding: .utf16)

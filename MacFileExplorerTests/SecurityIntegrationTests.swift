@@ -292,7 +292,7 @@ class SecurityIntegrationTests: XCTestCase {
 
 final class FileOperationsTestDelegate: FileOperationsManagerDelegate {
     var onRefresh: (() -> Void)?
-    var window: NSWindow? = nil
+    var window: NSWindow?
 
     func fileOperationsManager(_ manager: FileOperationsManager, didRequestPresentSheet viewController: NSViewController) {}
 

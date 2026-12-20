@@ -56,10 +56,6 @@ class SettingsWindowController: NSWindowController, SettingsChangeDelegate {
         enableApplyButton()
     }
 
-    override func windowDidLoad() {
-        super.windowDidLoad()
-    }
-
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
         // Observe pending settings changes to enable Apply button

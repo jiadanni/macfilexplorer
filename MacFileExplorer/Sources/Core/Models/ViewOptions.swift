@@ -52,8 +52,8 @@ struct ViewOptions {
 
     // Background
     var backgroundType: BackgroundType = .defaultBackground
-    var backgroundColor: String? = nil // Hex color
-    var backgroundPicturePath: String? = nil
+    var backgroundColor: String? // Hex color
+    var backgroundPicturePath: String?
 
     // List view settings
     var showPreviewColumn: Bool = false

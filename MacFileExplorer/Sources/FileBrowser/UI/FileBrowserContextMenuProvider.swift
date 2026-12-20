@@ -102,10 +102,8 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
         // Clean up separators
         cleanupMenu(menu)
         
-        for item in menu.items {
-            if item.action != nil {
-                item.target = self
-            }
+        for item in menu.items where item.action != nil {
+            item.target = self
         }
         
         menu.delegate = self
@@ -476,8 +474,7 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
 
         for item in items {
             var tags = item.tags
-            if add { if !tags.contains(tag) { tags.append(tag) } }
-            else { tags.removeAll { $0 == tag } }
+            if add { if !tags.contains(tag) { tags.append(tag) } } else { tags.removeAll { $0 == tag } }
 
             do {
                 try (item.url as NSURL).setResourceValue(tags, forKey: .tagNamesKey)

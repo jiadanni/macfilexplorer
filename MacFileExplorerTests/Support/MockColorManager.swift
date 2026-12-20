@@ -5,7 +5,7 @@ import Cocoa
 /// Mock implementation of ColorManaging for testing
 class MockColorManager: ColorManaging {
     var folderColors: [String: NSColor] = [:]
-    var globalColor: NSColor? = nil
+    var globalColor: NSColor?
     var setColorCalls: [(color: NSColor, name: String)] = []
     var removeColorCalls: [String] = []
     

@@ -142,10 +142,11 @@ class FileBrowserDataSource {
                     showsHiddenFiles: showsHidden,
                     recursive: isSearch,
                     nameFilter: currentSearchFilter,
-                    isCancelled: { cancelledFlag.wrappedValue }
-                ) { errorMsg in
-                    errorToReport = NSError(domain: "FileBrowserDataSource", code: -1, userInfo: [NSLocalizedDescriptionKey: errorMsg])
-                }
+                    isCancelled: { cancelledFlag.wrappedValue },
+                    errorHandler: { errorMsg in
+                        errorToReport = NSError(domain: "FileBrowserDataSource", code: -1, userInfo: [NSLocalizedDescriptionKey: errorMsg])
+                    }
+                )
 
                 if !success && errorToReport == nil {
                     let exists = FileManager.default.fileExists(atPath: url.path)

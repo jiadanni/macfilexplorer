@@ -252,9 +252,7 @@ final class PermissionsSettingsViewController: NSViewController {
         let statusText: String
         let statusColor: NSColor
         if let e = entry {
-            if !e.isValid { statusText = "Missing"; statusColor = NSColor.systemRed }
-            else if e.isStale { statusText = "Stale"; statusColor = NSColor.systemOrange }
-            else { statusText = "Valid"; statusColor = NSColor.systemGreen }
+            if !e.isValid { statusText = "Missing"; statusColor = NSColor.systemRed } else if e.isStale { statusText = "Stale"; statusColor = NSColor.systemOrange } else { statusText = "Valid"; statusColor = NSColor.systemGreen }
         } else {
             statusText = "Valid"
             statusColor = NSColor.systemGreen
@@ -273,7 +271,7 @@ final class PermissionsSettingsViewController: NSViewController {
         container.addSubview(revealButton)
 
         let fixNeeded = statusText == "Missing" || statusText == "Stale"
-        var fixButton: NSButton? = nil
+        var fixButton: NSButton?
         if fixNeeded {
             let btn = NSButton(title: "Fix…", target: self, action: #selector(fixDirectoryAccess(_:)))
             btn.translatesAutoresizingMaskIntoConstraints = false

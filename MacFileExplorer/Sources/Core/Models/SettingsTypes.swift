@@ -33,4 +33,3 @@ enum SettingsSection: String, CaseIterable {
     case sidebar = "Sidebar"
     case contextMenu = "Context Menu"
 }
-

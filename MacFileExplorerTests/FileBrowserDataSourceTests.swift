@@ -57,7 +57,7 @@ class FileBrowserDataSourceTests: XCTestCase {
     func testNavigate_LoadsDirectoryContents() {
         // Given
         let expectation = expectation(description: "Data loaded")
-        mockDelegate.onDataLoaded = { items in
+        mockDelegate.onDataLoaded = { _ in
             expectation.fulfill()
         }
         
@@ -74,7 +74,7 @@ class FileBrowserDataSourceTests: XCTestCase {
         // Given
         sut.showsHiddenFiles = true
         let expectation = expectation(description: "Data loaded")
-        mockDelegate.onDataLoaded = { items in
+        mockDelegate.onDataLoaded = { _ in
             expectation.fulfill()
         }
         
@@ -96,7 +96,7 @@ class FileBrowserDataSourceTests: XCTestCase {
         try? "New".write(to: newFile, atomically: true, encoding: .utf8)
         
         let expectation = expectation(description: "Reload completed")
-        mockDelegate.onDataLoaded = { items in
+        mockDelegate.onDataLoaded = { _ in
             expectation.fulfill()
         }
         
@@ -194,7 +194,7 @@ class FileBrowserDataSourceTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.5)
         
         let expectation = expectation(description: "Filter applied")
-        mockDelegate.onDataLoaded = { items in
+        mockDelegate.onDataLoaded = { _ in
             expectation.fulfill()
         }
         
@@ -214,7 +214,7 @@ class FileBrowserDataSourceTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.5)
         
         let expectation = expectation(description: "Filter applied")
-        mockDelegate.onDataLoaded = { items in
+        mockDelegate.onDataLoaded = { _ in
             expectation.fulfill()
         }
         
@@ -268,7 +268,7 @@ class FileBrowserDataSourceTests: XCTestCase {
         criteria.sizeMin = 10 // Only files >= 10 bytes
         
         let expectation = expectation(description: "Filter applied")
-        mockDelegate.onDataLoaded = { items in
+        mockDelegate.onDataLoaded = { _ in
             expectation.fulfill()
         }
         
@@ -290,7 +290,7 @@ class FileBrowserDataSourceTests: XCTestCase {
         // Given
         let nonexistentPath = tempDirectory.appendingPathComponent("nonexistent")
         let expectation = expectation(description: "Error reported")
-        mockDelegate.onError = { error in
+        mockDelegate.onError = { _ in
             expectation.fulfill()
         }
         

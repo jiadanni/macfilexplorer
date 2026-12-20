@@ -148,7 +148,7 @@ final class FileOperationsManager {
                     if response == .alertFirstButtonReturn {
                         // Proceed with delete
                         // Note: Auto-rename is irrelevant for delete (uses Trash)
-                        self.execute(operation, items: items, destination: destination, sourcePane: sourcePane, autoRename: false, expectedIDs: expectedIDs)
+                        self.execute(ExecutionRequest(operation: operation, items: items, destination: destination, sourcePane: sourcePane, autoRename: false, expectedIDs: expectedIDs))
                     }
                 }
             } else {
@@ -186,11 +186,26 @@ final class FileOperationsManager {
             // Execute immediately without confirmation
             // NOTE: Auto-rename defaults to setting if skipping dialog
             let autoRename = settings.autoRenameOnConflict
-            execute(operation, items: items, destination: destination, sourcePane: sourcePane, autoRename: autoRename, expectedIDs: expectedIDs)
+            execute(ExecutionRequest(operation: operation, items: items, destination: destination, sourcePane: sourcePane, autoRename: autoRename, expectedIDs: expectedIDs))
         }
     }
-    
-    private func execute(_ operation: FileOperationType, items: [URL], destination: URL?, sourcePane: FileBrowserViewController?, autoRename: Bool, expectedIDs: [FileID?]) {
+
+    private struct ExecutionRequest {
+        let operation: FileOperationType
+        let items: [URL]
+        let destination: URL?
+        let sourcePane: FileBrowserViewController?
+        let autoRename: Bool
+        let expectedIDs: [FileID?]
+    }
+
+    private func execute(_ request: ExecutionRequest) {
+        let operation = request.operation
+        let items = request.items
+        let destination = request.destination
+        let sourcePane = request.sourcePane
+        let autoRename = request.autoRename
+        let expectedIDs = request.expectedIDs
         let showProgress = settings.showOperationProgress
         let progressVC = showProgress ? ProgressViewController() : nil
         

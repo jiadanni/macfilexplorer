@@ -206,5 +206,3 @@ class MockPreviewPaneDelegate: FileBrowserPreviewPaneDelegate {
         lastWidthValue = width
     }
 }
-
-

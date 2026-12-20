@@ -249,16 +249,22 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
         return button
     }
 
+    private struct SortMenuEntry {
+        let title: String
+        let column: String
+        let ascending: Bool
+    }
+
     private func buildSortMenu() {
-        let entries: [(title: String, column: String, ascending: Bool)] = [
-            (L10n.text("Name ↑"), AppConfig.ColumnID.name, true),
-            (L10n.text("Name ↓"), AppConfig.ColumnID.name, false),
-            (L10n.text("Date Modified ↑"), AppConfig.ColumnID.dateModified, true),
-            (L10n.text("Date Modified ↓"), AppConfig.ColumnID.dateModified, false),
-            (L10n.text("Size ↑"), AppConfig.ColumnID.size, true),
-            (L10n.text("Size ↓"), AppConfig.ColumnID.size, false),
-            (L10n.text("Kind ↑"), AppConfig.ColumnID.type, true),
-            (L10n.text("Kind ↓"), AppConfig.ColumnID.type, false)
+        let entries: [SortMenuEntry] = [
+            SortMenuEntry(title: L10n.text("Name ↑"), column: AppConfig.ColumnID.name, ascending: true),
+            SortMenuEntry(title: L10n.text("Name ↓"), column: AppConfig.ColumnID.name, ascending: false),
+            SortMenuEntry(title: L10n.text("Date Modified ↑"), column: AppConfig.ColumnID.dateModified, ascending: true),
+            SortMenuEntry(title: L10n.text("Date Modified ↓"), column: AppConfig.ColumnID.dateModified, ascending: false),
+            SortMenuEntry(title: L10n.text("Size ↑"), column: AppConfig.ColumnID.size, ascending: true),
+            SortMenuEntry(title: L10n.text("Size ↓"), column: AppConfig.ColumnID.size, ascending: false),
+            SortMenuEntry(title: L10n.text("Kind ↑"), column: AppConfig.ColumnID.type, ascending: true),
+            SortMenuEntry(title: L10n.text("Kind ↓"), column: AppConfig.ColumnID.type, ascending: false)
         ]
         sortMenu.removeAllItems()
         for (index, entry) in entries.enumerated() {

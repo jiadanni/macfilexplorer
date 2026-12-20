@@ -42,7 +42,6 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
     // Per-pane preview management
     var previewSplitView: NSSplitView?
 
-    
     /// Read-only computed property: preview visibility delegates to coordinator (SSOT)
     var previewVisible: Bool {
         return previewPaneCoordinator.isVisible
@@ -295,7 +294,7 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
         
         for item in items {
             do {
-                let _ = try FileBrowserActionHelper.duplicate(item.url)
+                _ = try FileBrowserActionHelper.duplicate(item.url)
             } catch {
                 showError("Failed to duplicate '\(item.name)': \(error.localizedDescription)")
             }
@@ -361,22 +360,6 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
     func createHeaderColumnsMenu() -> NSMenu {
         return contextMenuProvider.createColumnVisibilityMenu(columns: outlineView.tableColumns)
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     private func currentActiveContentView() -> NSView? {
         return displayController.currentActiveContentView()
@@ -649,10 +632,8 @@ extension FileBrowserViewController: FileBrowserDataSourceDelegate {
                     }
                 } else if self.currentViewMode == .icons || self.currentViewMode == .windowsList, let cv = self.collectionView {
                     var indexPathsToSelect = Set<IndexPath>()
-                    for (index, item) in items.enumerated() {
-                        if selectedURLs.contains(item.url) {
-                            indexPathsToSelect.insert(IndexPath(item: index, section: 0))
-                        }
+                    for (index, item) in items.enumerated() where selectedURLs.contains(item.url) {
+                        indexPathsToSelect.insert(IndexPath(item: index, section: 0))
                     }
                     if !indexPathsToSelect.isEmpty {
                         cv.selectionIndexPaths = indexPathsToSelect
@@ -664,7 +645,7 @@ extension FileBrowserViewController: FileBrowserDataSourceDelegate {
             if let outlineScroll = outlineScroll, self.currentViewMode == .list {
                 self.scrollView?.contentView.scroll(to: outlineScroll)
                 self.scrollView?.reflectScrolledClipView(self.scrollView.contentView)
-            } else if let collectionScroll = collectionScroll, (self.currentViewMode == .icons || self.currentViewMode == .windowsList) {
+            } else if let collectionScroll = collectionScroll, self.currentViewMode == .icons || self.currentViewMode == .windowsList {
                 self.collectionViewScrollView?.contentView.scroll(to: collectionScroll)
                 self.collectionViewScrollView?.reflectScrolledClipView(self.collectionViewScrollView.contentView)
             }
@@ -690,15 +671,12 @@ extension FileBrowserViewController: FileBrowserDataSourceDelegate {
     }
 }
 
-
 // MARK: - FileBrowserContextMenuDelegate
 extension FileBrowserViewController {
     func performFileOperation(_ operation: FileOperationType, items: [URL], destination: URL?) {
         performFileOperation(operation, items: items, destination: destination, sourcePane: nil)
     }
     
-
-
     func getAllFolders() -> [URL] {
         // Return potentially relevant folders for move/copy
         return [FileManager.default.homeDirectoryForCurrentUser]

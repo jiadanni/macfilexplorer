@@ -9,7 +9,7 @@ struct SidebarItem {
     let url: URL
     let icon: NSImage?
     /// Optional trailing caption, e.g. free space for a volume
-    var detail: String? = nil
+    var detail: String?
 }
 
 /// Shared row metrics for the sidebar sections so Favorites, Locations and

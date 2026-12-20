@@ -1,7 +1,7 @@
 import XCTest
 @testable import MacFileExplorer
 
-class FileBrowserFilterCoordinatorIntegrationTests: XCTestCase {
+class FilterCoordinatorIntegrationTests: XCTestCase {
 
     private var tempDirectoryURL: URL!
     private var settingsStore: SettingsStore!

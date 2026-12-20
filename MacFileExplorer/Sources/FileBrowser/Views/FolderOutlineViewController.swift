@@ -131,11 +131,9 @@ class FolderOutlineViewController: NSViewController {
     
     private func continueExpandingPath(pathComponents: [URL], currentItem: FileItem, targetURL: URL, index: Int) {
         if let children = currentItem.children {
-            for child in children {
-                if child.url == targetURL {
-                    expandAndSelectPath(pathComponents: pathComponents, currentItem: child, index: index + 1)
-                    return
-                }
+            for child in children where child.url == targetURL {
+                expandAndSelectPath(pathComponents: pathComponents, currentItem: child, index: index + 1)
+                return
             }
         }
         

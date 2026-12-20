@@ -8,7 +8,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
     var settingsWindowController: SettingsWindowController?
     var aboutWindowController: AboutWindowController?
 
-
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         // Initialize locale early to prevent ICU crashes during localized comparisons
         _ = Locale.current
@@ -94,9 +93,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
             previewMenuItem.keyEquivalentModifierMask = [.command]
         }
     }
-
-
-
 
     func createEditMenu() {
         guard let mainMenu = NSApp.mainMenu else { return }

@@ -13,18 +13,18 @@ enum ViewMode: String, CaseIterable, Codable {
 // MARK: - Filter Criteria
 
 enum FileOperationType: String {
-    case copy = "copy"
-    case move = "move"
-    case delete = "delete"
+    case copy
+    case move
+    case delete
 }
 
 struct FilterCriteria: Codable {
     var searchText: String = ""
     var fileTypes: Set<String> = []  // Extensions like "pdf", "jpg", "txt"
-    var sizeMin: Int64? = nil         // Minimum size in bytes
-    var sizeMax: Int64? = nil         // Maximum size in bytes
-    var dateMin: Date? = nil          // Minimum modification date
-    var dateMax: Date? = nil          // Maximum modification date
+    var sizeMin: Int64?         // Minimum size in bytes
+    var sizeMax: Int64?         // Maximum size in bytes
+    var dateMin: Date?          // Minimum modification date
+    var dateMax: Date?          // Maximum modification date
     var includeHidden: Bool = false
 
     var isActive: Bool {

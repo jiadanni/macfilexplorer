@@ -952,7 +952,6 @@ final class SettingsStore: SettingsStoreProtocol {
         defaults.set(value, forKey: key)
     }
 
-    
     func removeValue(forKey key: String) {
         defaults.removeObject(forKey: key)
     }

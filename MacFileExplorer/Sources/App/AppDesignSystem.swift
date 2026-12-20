@@ -225,26 +225,26 @@ struct AppDesignSystem {
         static let headerSubtitleColor = NSColor(white: 1, alpha: 0.3)
         static let headerTitleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
         static let headerSubtitleFont = NSFont.systemFont(ofSize: 11, weight: .regular)
+    }
 
-        /// ANSI 16-color palette (SGR codes 30-37, 90-97)
-        enum ANSI {
-            static let black = NSColor.black
-            static let red = NSColor.red
-            static let green = NSColor.green
-            static let yellow = NSColor.yellow
-            static let blue = NSColor.blue
-            static let magenta = NSColor.magenta
-            static let cyan = NSColor.cyan
-            static let white = NSColor.white
-            static let brightBlack = NSColor.darkGray
-            static let brightRed = NSColor(red: 1.0, green: 0.4, blue: 0.4, alpha: 1.0)
-            static let brightGreen = NSColor(red: 0.4, green: 1.0, blue: 0.4, alpha: 1.0)
-            static let brightYellow = NSColor(red: 1.0, green: 1.0, blue: 0.4, alpha: 1.0)
-            static let brightBlue = NSColor(red: 0.4, green: 0.4, blue: 1.0, alpha: 1.0)
-            static let brightMagenta = NSColor(red: 1.0, green: 0.4, blue: 1.0, alpha: 1.0)
-            static let brightCyan = NSColor(red: 0.4, green: 1.0, blue: 1.0, alpha: 1.0)
-            static let brightWhite = NSColor(white: 0.95, alpha: 1.0)
-        }
+    /// ANSI 16-color palette (SGR codes 30-37, 90-97)
+    enum TerminalANSI {
+        static let black = NSColor.black
+        static let red = NSColor.red
+        static let green = NSColor.green
+        static let yellow = NSColor.yellow
+        static let blue = NSColor.blue
+        static let magenta = NSColor.magenta
+        static let cyan = NSColor.cyan
+        static let white = NSColor.white
+        static let brightBlack = NSColor.darkGray
+        static let brightRed = NSColor(red: 1.0, green: 0.4, blue: 0.4, alpha: 1.0)
+        static let brightGreen = NSColor(red: 0.4, green: 1.0, blue: 0.4, alpha: 1.0)
+        static let brightYellow = NSColor(red: 1.0, green: 1.0, blue: 0.4, alpha: 1.0)
+        static let brightBlue = NSColor(red: 0.4, green: 0.4, blue: 1.0, alpha: 1.0)
+        static let brightMagenta = NSColor(red: 1.0, green: 0.4, blue: 1.0, alpha: 1.0)
+        static let brightCyan = NSColor(red: 0.4, green: 1.0, blue: 1.0, alpha: 1.0)
+        static let brightWhite = NSColor(white: 0.95, alpha: 1.0)
     }
 
     // MARK: - Animation

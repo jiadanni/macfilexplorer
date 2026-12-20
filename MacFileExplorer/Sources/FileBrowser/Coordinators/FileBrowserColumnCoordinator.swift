@@ -106,10 +106,8 @@ final class FileBrowserColumnCoordinator: NSObject, NSBrowserDelegate {
         let location = browser.convert(point, from: nil)
         let totalColumns = browser.numberOfVisibleColumns
         if totalColumns > 0 {
-            for column in 0..<totalColumns {
-                if browser.frame(ofColumn: column).contains(location) {
-                    return column
-                }
+            for column in 0..<totalColumns where browser.frame(ofColumn: column).contains(location) {
+                return column
             }
         }
         return -1

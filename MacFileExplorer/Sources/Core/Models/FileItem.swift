@@ -195,7 +195,7 @@ class FileItem: Hashable, @unchecked Sendable {
 
         // Check if it's a directory - use multiple methods for cloud storage support
         var isDir: ObjCBool = false
-        let _ = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        _ = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
         
         // For cloud storage (like Google Drive), also check resource values and symlink targets
         var detectedAsDirectory = isDir.boolValue
@@ -206,7 +206,7 @@ class FileItem: Hashable, @unchecked Sendable {
         // `permissions` are loaded lazily on first access (see their accessors).
         if let resourceValues = try? url.resourceValues(forKeys: [
             .isDirectoryKey, .isSymbolicLinkKey, .isPackageKey, .contentTypeKey, .tagNamesKey,
-            .fileSizeKey, .contentModificationDateKey, .creationDateKey,
+            .fileSizeKey, .contentModificationDateKey, .creationDateKey
         ]) {
             self._size = Int64(resourceValues.fileSize ?? 0)
             self.modificationDate = resourceValues.contentModificationDate

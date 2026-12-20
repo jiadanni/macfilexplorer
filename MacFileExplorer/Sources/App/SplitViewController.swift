@@ -127,7 +127,6 @@ class SplitViewController: NSSplitViewController, SidebarDelegate, TabBarControl
                 addNewTab()
             }
 
-
         }
     }
 

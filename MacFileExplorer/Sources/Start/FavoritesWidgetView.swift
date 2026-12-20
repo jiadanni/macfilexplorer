@@ -12,7 +12,13 @@ class FavoritesWidgetView: StartWidgetView {
     private var addButton: NSView!
     private let settingsStore: SettingsStoreProtocol = SettingsStore.shared
 
-    private var defaultFolders: [(name: String, icon: String, url: URL?)] = []
+    private struct FavoriteFolderEntry {
+        let name: String
+        let icon: String
+        let url: URL?
+    }
+
+    private var defaultFolders: [FavoriteFolderEntry] = []
 
     init() {
         // Get device name/hostname
@@ -38,14 +44,14 @@ class FavoritesWidgetView: StartWidgetView {
             defaultFolders = savedPaths.compactMap { path in
                 let url = URL(fileURLWithPath: path)
                 let name = url.lastPathComponent.isEmpty ? "/" : url.lastPathComponent
-                return (name, AppDesignSystem.Icons.folder, url)
+                return FavoriteFolderEntry(name: name, icon: AppDesignSystem.Icons.folder, url: url)
             }
         }
 
         // If no saved folders, use root as default
         if defaultFolders.isEmpty {
             defaultFolders = [
-                ("/", AppDesignSystem.Icons.folder, URL(fileURLWithPath: "/"))
+                FavoriteFolderEntry(name: "/", icon: AppDesignSystem.Icons.folder, url: URL(fileURLWithPath: "/"))
             ]
         }
     }
@@ -54,7 +60,7 @@ class FavoritesWidgetView: StartWidgetView {
         debugLog("FavoritesWidget: addFolder called with url: \(url.path)")
         // Add to the folders array
         let name = url.lastPathComponent.isEmpty ? "/" : url.lastPathComponent
-        let newFolder = (name, AppDesignSystem.Icons.folder, url as URL?)
+        let newFolder = FavoriteFolderEntry(name: name, icon: AppDesignSystem.Icons.folder, url: url)
         defaultFolders.append(newFolder)
         debugLog("FavoritesWidget: defaultFolders count after append: \(defaultFolders.count)")
 

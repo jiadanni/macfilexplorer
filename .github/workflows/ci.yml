@@ -112,5 +112,4 @@ jobs:
           /tmp/swiftlint/swiftlint version
 
       - name: Lint
-        # NOTE: Add --strict once existing SwiftLint warnings are resolved.
-        run: swiftlint lint --reporter github-actions-logging
+        run: swiftlint lint --strict --reporter github-actions-logging

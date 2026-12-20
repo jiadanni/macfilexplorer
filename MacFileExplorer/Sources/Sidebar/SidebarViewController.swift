@@ -39,7 +39,7 @@ class SidebarViewController: NSViewController {
             mainSplitView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             mainSplitView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             mainSplitView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            mainSplitView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            mainSplitView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
         // Create the nested split view for the bottom sections
@@ -69,7 +69,7 @@ class SidebarViewController: NSViewController {
             favoritesStack.topAnchor.constraint(equalTo: favoritesContainer.topAnchor),
             favoritesStack.leadingAnchor.constraint(equalTo: favoritesContainer.leadingAnchor),
             favoritesStack.trailingAnchor.constraint(equalTo: favoritesContainer.trailingAnchor),
-            favoritesStack.bottomAnchor.constraint(equalTo: favoritesContainer.bottomAnchor),
+            favoritesStack.bottomAnchor.constraint(equalTo: favoritesContainer.bottomAnchor)
         ])
         
         mainSplitView.addArrangedSubview(favoritesContainer)
@@ -94,7 +94,7 @@ class SidebarViewController: NSViewController {
             locationsStack.topAnchor.constraint(equalTo: locationsContainer.topAnchor),
             locationsStack.leadingAnchor.constraint(equalTo: locationsContainer.leadingAnchor),
             locationsStack.trailingAnchor.constraint(equalTo: locationsContainer.trailingAnchor),
-            locationsStack.bottomAnchor.constraint(equalTo: locationsContainer.bottomAnchor),
+            locationsStack.bottomAnchor.constraint(equalTo: locationsContainer.bottomAnchor)
         ])
         
         bottomSplitView.addArrangedSubview(locationsContainer)
@@ -119,7 +119,7 @@ class SidebarViewController: NSViewController {
             folderStack.topAnchor.constraint(equalTo: folderContainer.topAnchor),
             folderStack.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor),
             folderStack.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor),
-            folderStack.bottomAnchor.constraint(equalTo: folderContainer.bottomAnchor),
+            folderStack.bottomAnchor.constraint(equalTo: folderContainer.bottomAnchor)
         ])
         
         bottomSplitView.addArrangedSubview(folderContainer)

@@ -391,7 +391,7 @@ final class PermissionsManager {
         let fdaOnlyPaths = [
             "\(home)/Library/Application Support/com.apple.TCC/TCC.db",
             "\(home)/Library/Mail",
-            "\(home)/Library/Safari",
+            "\(home)/Library/Safari"
         ]
 
         for path in fdaOnlyPaths {
@@ -450,8 +450,6 @@ final class PermissionsManager {
             return .notApplicable
         }
     }
-
-
 
     func openSystemPreferences(for type: PermissionType) {
         var urlString = "x-apple.systempreferences:com.apple.preference.security?"

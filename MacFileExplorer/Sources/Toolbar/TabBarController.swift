@@ -299,13 +299,11 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
 
     func showStartTab() {
         // Check if Start tab already exists
-        for (index, tab) in tabs.enumerated() {
-            if tab is StartViewController {
-                tabView.selectTabViewItem(at: index)
-                currentTabIndex = index
-                postTabChangeNotification()
-                return
-            }
+        for (index, tab) in tabs.enumerated() where tab is StartViewController {
+            tabView.selectTabViewItem(at: index)
+            currentTabIndex = index
+            postTabChangeNotification()
+            return
         }
 
         // If not, create it

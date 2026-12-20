@@ -9,8 +9,8 @@ class MockSettingsStore: SettingsStoreProtocol {
     var useGrayscaleWindowControls: Bool = false
     var warnOnExtensionChange: Bool = true
     var enableEasySelect: Bool = false
-    var startupFolder: String? = nil
-    var accentColor: Data? = nil
+    var startupFolder: String?
+    var accentColor: Data?
 
     // MARK: - Preview Pane Settings
     var previewPaneVisible: Bool = false
@@ -49,7 +49,7 @@ class MockSettingsStore: SettingsStoreProtocol {
     var showOperationProgress: Bool = true
 
     // MARK: - Filter Settings
-    var filterCriteriaData: Data? = nil
+    var filterCriteriaData: Data?
     var searchHistory: [String] = []
 
     // MARK: - Toolbar Settings
@@ -95,7 +95,7 @@ class MockSettingsStore: SettingsStoreProtocol {
     var favoriteWidgetFolders: [String] = []
 
     // MARK: - Storage Analyzer Settings
-    var storageAnalyzerLastScanPath: String? = nil
+    var storageAnalyzerLastScanPath: String?
 
     // MARK: - Context Menu Settings
     var showContextMenuHotkeys: Bool = true
@@ -133,8 +133,8 @@ class MockSettingsStore: SettingsStoreProtocol {
     func setLastContextualPermissionDate(_ date: Date, for key: String) {}
     
     // MARK: - Color Manager Settings
-    var globalFolderColor: Data? = nil
-    var globalFolderColorHex: String? = nil
+    var globalFolderColor: Data?
+    var globalFolderColorHex: String?
     var folderColors: [String: String] = [:]
 
     // MARK: - View Options Settings
@@ -142,7 +142,7 @@ class MockSettingsStore: SettingsStoreProtocol {
     func saveViewOptions(_ options: ViewOptions) {}
 
     // MARK: - Operation Metrics
-    var operationMetricsLogData: Data? = nil
+    var operationMetricsLogData: Data?
 
     // MARK: - Observability
     func addDelegate(_ delegate: SettingsStoreDelegate) {}
