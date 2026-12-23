@@ -242,7 +242,7 @@ class StorageScopeSelectionViewController: NSViewController {
     @objc private func scanDownloads(_ sender: Any) {
         debugLog("StorageScopeSelection: scanDownloads action called")
         guard let url = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
-            debugLog("StorageScopeSelection: Failed to get downloads directory")
+            logError("Finding the Downloads folder failed", to: .storage)
             return
         }
         startScan(url: url)

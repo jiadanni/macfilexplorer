@@ -299,6 +299,10 @@ extension FavoritesViewController: NSMenuDelegate {
 
 // MARK: - SettingsStoreDelegate
 extension FavoritesViewController: SettingsStoreDelegate {
+    func settingsStoreDidUpdateIconAppearance(_ settingsStore: SettingsStoreProtocol) {
+        tableView.reloadData()
+    }
+
     func settingsStoreDidUpdateAccentColor(_ settingsStore: SettingsStoreProtocol) {
         tableView.reloadData()
     }

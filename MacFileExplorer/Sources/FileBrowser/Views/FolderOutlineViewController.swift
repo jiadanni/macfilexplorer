@@ -335,6 +335,10 @@ extension FolderOutlineViewController: NSMenuDelegate {
 
 // MARK: - SettingsStoreDelegate
 extension FolderOutlineViewController: SettingsStoreDelegate {
+    func settingsStoreDidUpdateIconAppearance(_ settingsStore: SettingsStoreProtocol) {
+        withoutNavigating { outlineView.reloadData() }
+    }
+
     func settingsStoreDidUpdateAccentColor(_ settingsStore: SettingsStoreProtocol) {
         withoutNavigating { outlineView.reloadData() }
     }

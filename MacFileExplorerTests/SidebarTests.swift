@@ -69,13 +69,13 @@ final class SidebarTests: XCTestCase {
         XCTAssertEqual(sidebar.visibleSections, [.favorites, .locations])
 
         settings.showFavorites = false
-        NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: nil)
+        sidebar.settingsStore(settings, didChangeValuesForKeys: [.showFavorites, .sidebarOrder])
         try await waitUntil { sidebar.visibleSections == [.locations] }
         sidebar.view.layoutSubtreeIfNeeded()
 
         settings.showFavorites = true
         settings.sidebarOrder = 1
-        NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: nil)
+        sidebar.settingsStore(settings, didChangeValuesForKeys: [.showFavorites, .sidebarOrder])
         try await waitUntil { sidebar.visibleSections == [.locations, .favorites] }
         sidebar.view.layoutSubtreeIfNeeded()
     }

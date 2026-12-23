@@ -151,7 +151,10 @@ class SplitViewController: NSSplitViewController, SidebarDelegate, TabBarControl
     func showTerminal(at path: String? = nil) {
         let url = path.map { URL(fileURLWithPath: $0) }
         shouldAnimateTerminalTransition = true
+        let wasVisible = isTerminalVisible
         terminalCoordinator.setVisibility(true, at: url)
+        // No visibility change means no transition, but the requested folder still has to open.
+        if wasVisible { handleTerminalVisibilityTransitionComplete(true) }
     }
 
     private func applyTerminalVisibility(_ visible: Bool, animated: Bool) {
@@ -172,7 +175,7 @@ class SplitViewController: NSSplitViewController, SidebarDelegate, TabBarControl
 
     private func handleTerminalVisibilityTransitionComplete(_ visible: Bool) {
         if visible {
-            if let targetURL = terminalCoordinator.currentDirectory {
+            if let targetURL = terminalCoordinator.takeRequestedDirectory() {
                 debugLog("  Terminal Visible - Setting directory to \(targetURL.path)")
                 terminalViewController?.changeDirectory(to: targetURL.path)
             } else if let currentPath = tabBarController?.getCurrentPath() {

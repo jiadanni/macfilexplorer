@@ -136,7 +136,7 @@ final class PTYSession: @unchecked Sendable {
                     stalled += Int(Self.writeRetryMicroseconds)
                     usleep(Self.writeRetryMicroseconds)
                 } else {
-                    debugLog("[Terminal] write to PTY failed: \(String(cString: strerror(errno)))")
+                    logError("Writing to the shell failed", detail: String(cString: strerror(errno)), to: .terminal)
                     return
                 }
             }

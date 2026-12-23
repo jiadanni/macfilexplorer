@@ -51,7 +51,6 @@
 "Documents" = "Documents";
 "Earliest modified date" = "Earliest modified date";
 "Eject All Drives" = "Eject All Drives";
-"Ejected %@ volume(s)" = "Ejected %@ volume(s)";
 "Enter the server address (e.g., smb://server.local or afp://server.com)" = "Enter the server address (e.g., smb://server.local or afp://server.com)";
 "Error" = "Error";
 "Favorites" = "Favorites";
@@ -153,3 +152,21 @@
 "item" = "item";
 "items" = "items";
 "smb://server.local/share" = "smb://server.local/share";
+
+"Cancelling…" = "Cancelling…";
+"Copy" = "Copy";
+"Duplicate" = "Duplicate";
+"Eject All" = "Eject All";
+"Eject all external volumes?" = "Eject all external volumes?";
+"Files are still being copied or moved" = "Files are still being copied or moved";
+"Filter Files (active)" = "Filter Files (active)";
+"If you quit now, the item in progress is removed from the destination. Finished items stay." = "If you quit now, the item in progress is removed from the destination. Finished items stay.";
+"Keep Working" = "Keep Working";
+"Move" = "Move";
+"Move to Trash" = "Move to Trash";
+"Preview unavailable: this file could not be read." = "Preview unavailable: this file could not be read.";
+"Remove from Favorites" = "Remove from Favorites";
+"Some changes could not be undone" = "Some changes could not be undone";
+"Some volumes could not be ejected" = "Some volumes could not be ejected";
+"Stop and Quit" = "Stop and Quit";
+"There are no external volumes to eject" = "There are no external volumes to eject";

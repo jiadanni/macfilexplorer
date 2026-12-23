@@ -1000,7 +1000,7 @@ class TerminalViewController: NSViewController {
 
         // Get Application Support directory
         guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            debugLog("TerminalViewController: Could not find Application Support directory")
+            logError("Finding Application Support failed", to: .terminal)
             return nil
         }
 
@@ -1014,7 +1014,7 @@ class TerminalViewController: NSViewController {
                 try fileManager.createDirectory(at: terminalConfigDir, withIntermediateDirectories: true)
                 debugLog("TerminalViewController: Created terminal config directory at \(terminalConfigDir.path)")
             } catch {
-                debugLog("TerminalViewController: Failed to create terminal config directory: \(error)")
+                logError("Creating the terminal folder failed", detail: "\(error)", to: .terminal)
                 return nil
             }
         }
@@ -1027,7 +1027,7 @@ class TerminalViewController: NSViewController {
                     try fileManager.copyItem(atPath: bundleRC, toPath: zshrcPath.path)
                     debugLog("TerminalViewController: Copied default terminal config to \(zshrcPath.path)")
                 } catch {
-                    debugLog("TerminalViewController: Failed to copy default terminal config: \(error)")
+                    logError("Copying the terminal configuration failed", detail: "\(error)", to: .terminal)
                 }
             } else {
                 debugLog("TerminalViewController: default-terminal.zshrc not found in bundle")
@@ -1109,7 +1109,7 @@ unset mfe_keymap
         do {
             try Self.shellIntegrationScript.write(to: scriptURL, atomically: true, encoding: .utf8)
         } catch {
-            debugLog("TerminalViewController: Failed to write shell integration: \(error)")
+            logError("Writing the shell integration failed", detail: "\(error)", to: .terminal)
         }
 
         let zshrcURL = directory.appendingPathComponent(".zshrc")
@@ -1119,7 +1119,7 @@ unset mfe_keymap
             do {
                 try (existing + addition).write(to: zshrcURL, atomically: true, encoding: .utf8)
             } catch {
-                debugLog("TerminalViewController: Failed to update .zshrc: \(error)")
+                logError("Updating the terminal configuration failed", detail: "\(error)", to: .terminal)
             }
         }
     }
@@ -1293,7 +1293,7 @@ unset mfe_keymap
         // Use TIOCSWINSZ to update the PTY window size
         // Note: TIOCSWINSZ is usually defined in sys/ioctl.h
         if ioctl(primaryFD, TIOCSWINSZ, &win) == -1 {
-            debugLog("TerminalViewController: Failed to update PTY size via ioctl: \(String(cString: strerror(errno)))")
+            logError("Resizing the terminal failed", detail: String(cString: strerror(errno)), to: .terminal)
         } else {
             debugLog("TerminalViewController: Updated PTY size to \(cols)x\(rows)")
         }

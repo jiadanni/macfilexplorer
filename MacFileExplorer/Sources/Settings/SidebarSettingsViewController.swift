@@ -11,12 +11,11 @@ final class SidebarSettingsViewController: SettingsPaneViewController {
         addTitle("Visibility:")
 
         addCheckbox(title: "Show Favorites", key: .showFavorites)
-        addCheckbox(title: "Show Recents", key: .showRecents)
         addCheckbox(title: "Show Locations", key: .showLocations)
 
         addTitle("Order:")
 
-        let segmentedControl = NSSegmentedControl(labels: ["Favorites, Recents, Locations", "Locations, Favorites, Recents"], trackingMode: .selectOne, target: self, action: #selector(sidebarOrderChanged(_:)))
+        let segmentedControl = NSSegmentedControl(labels: ["Favorites, Locations", "Locations, Favorites"], trackingMode: .selectOne, target: self, action: #selector(sidebarOrderChanged(_:)))
         let order = pending.int(for: .sidebarOrder) ?? 0
         segmentedControl.selectedSegment = (0..<segmentedControl.segmentCount).contains(order) ? order : 0
         stackView.addArrangedSubview(segmentedControl)

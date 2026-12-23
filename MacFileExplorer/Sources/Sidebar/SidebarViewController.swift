@@ -1,6 +1,6 @@
 import Cocoa
 
-class SidebarViewController: NSViewController {
+class SidebarViewController: NSViewController, SettingsStoreDelegate {
 
     weak var delegate: SidebarDelegate?
 
@@ -30,7 +30,7 @@ class SidebarViewController: NSViewController {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        settings.removeDelegate(self)
     }
 
     override func loadView() {
@@ -68,9 +68,7 @@ class SidebarViewController: NSViewController {
         folderContainer = makeSection(title: L10n.text("Folders"), content: folderOutlineVC, minimumHeight: 150)
 
         applySectionSettings()
-
-        // The Settings window writes these keys straight to UserDefaults.
-        NotificationCenter.default.addObserver(self, selector: #selector(defaultsDidChange(_:)), name: UserDefaults.didChangeNotification, object: nil)
+        settings.addDelegate(self)
     }
 
     /// A header above the content of a child view controller.
@@ -98,9 +96,8 @@ class SidebarViewController: NSViewController {
 
     // MARK: - Section visibility and order
 
-    /// UserDefaults posts this on whichever thread made the change.
-    @objc private func defaultsDidChange(_ notification: Notification) {
-        Task { @MainActor [weak self] in self?.applySectionSettings() }
+    func settingsStore(_ settingsStore: SettingsStoreProtocol, didChangeValuesForKeys keys: Set<UserDefaults.Keys>) {
+        if !keys.isDisjoint(with: [.showFavorites, .showLocations, .sidebarOrder]) { applySectionSettings() }
     }
 
     /// Rebuilds the section list if the settings ask for a different one.
