@@ -20,20 +20,13 @@ class TerminalVisibilityCoordinator {
         didSet {
             if isVisible != oldValue {
                 updateSettingsStore()
-                postNotification()
                 delegate?.terminalVisibilityDidChange(isVisible: isVisible)
             }
         }
     }
 
-    /// The current directory the terminal should be at.
-    var currentDirectory: URL? {
-        didSet {
-            if currentDirectory != oldValue {
-                postNotification()
-            }
-        }
-    }
+    /// A folder requested by "Open in Terminal", waiting to be used once.
+    private(set) var currentDirectory: URL?
 
     // MARK: - Initialization
 
@@ -59,20 +52,16 @@ class TerminalVisibilityCoordinator {
         isVisible = visible
     }
 
+    /// Returns the requested folder and forgets it, so that a later toggle follows the
+    /// active tab instead of an old request.
+    func takeRequestedDirectory() -> URL? {
+        defer { currentDirectory = nil }
+        return currentDirectory
+    }
+
     // MARK: - Private Methods
 
     private func updateSettingsStore() {
         settingsStore.terminalIsVisible = isVisible
-    }
-
-    private func postNotification() {
-        NotificationCenter.default.post(
-            name: NSNotification.Name("TerminalStateDidChange"),
-            object: self,
-            userInfo: [
-                "isVisible": isVisible,
-                "currentDirectory": currentDirectory as Any
-            ]
-        )
     }
 }
