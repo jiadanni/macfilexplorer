@@ -6,20 +6,28 @@ class FolderOutlineViewController: NSViewController {
     var outlineView: NSOutlineView!
     var rootItem: FileItem!
     private let settings: SettingsStoreProtocol
+    private let rootURL: URL
+    private var rootLoadTask: Task<Void, Never>?
+    private var revealTask: Task<Void, Never>?
+    /// True while code, not the user, changes the outline: the selection must not navigate then.
+    private var isUpdatingProgrammatically = false
 
-    init(settings: SettingsStoreProtocol = SettingsStore.shared) {
+    init(settings: SettingsStoreProtocol = SettingsStore.shared, rootURL: URL = URL(fileURLWithPath: "/")) {
         self.settings = settings
+        self.rootURL = rootURL
         super.init(nibName: nil, bundle: nil)
         settings.addDelegate(self)
     }
 
     required init?(coder: NSCoder) {
         self.settings = SettingsStore.shared
+        self.rootURL = URL(fileURLWithPath: "/")
         super.init(coder: coder)
         settings.addDelegate(self)
     }
     
     deinit {
+        revealTask?.cancel()
         settings.removeDelegate(self)
     }
 
@@ -30,13 +38,10 @@ class FolderOutlineViewController: NSViewController {
     
     override func viewDidLoad() {
         super.viewDidLoad()
-        rootItem = FileItem(url: URL(fileURLWithPath: "/"))
-        Task { [weak self] in
-            guard let self = self else { return }
-            await self.rootItem.loadChildrenAsync(showsHiddenFiles: false)
-            await MainActor.run {
-                self.outlineView.reloadData()
-            }
+        rootItem = FileItem(url: rootURL)
+        rootLoadTask = Task { @MainActor [weak self, rootItem] in
+            await rootItem?.loadChildrenAsync(showsHiddenFiles: false)
+            self?.withoutNavigating { self?.outlineView.reloadData() }
         }
     }
     
@@ -85,63 +90,81 @@ class FolderOutlineViewController: NSViewController {
         ])
     }
     
-    // Auto-expansion logic (simplified from SidebarViewController)
+    // MARK: - Showing the current directory
+
     /// Expands the folder outline to show the specified directory.
     /// - Parameters:
     ///   - url: The directory URL to expand to
     ///   - force: If true, bypasses the expandSidebarToCurrentDirectory setting check
     func expandToCurrentDirectory(url: URL, force: Bool = false) {
-        // Use injected settings unless force is true
         guard force || settings.expandSidebarToCurrentDirectory else { return }
-        var pathComponents: [URL] = []
-        var currentURL = url
-        while currentURL.path != "/" && currentURL.path != rootItem.url.path {
-            pathComponents.insert(currentURL, at: 0)
-            currentURL = currentURL.deletingLastPathComponent()
-        }
-        expandAndSelectPath(pathComponents: pathComponents, currentItem: rootItem, index: 0)
+        _ = view // loads the outline and the root item
+        // Only the latest directory matters.
+        revealTask?.cancel()
+        revealTask = Task { @MainActor [weak self] in await self?.reveal(url) }
     }
-    
-     private func expandAndSelectPath(pathComponents: [URL], currentItem: FileItem?, index: Int) {
-        guard let item = currentItem else { return }
 
-        // If we've reached the target
-        if index >= pathComponents.count {
-            let row = outlineView.row(forItem: item)
-            if row >= 0 {
+    /// Walks down from the root, loading each folder in the background, and selects `url`.
+    /// If the folder is not in the tree (e.g. it is hidden) its closest visible parent is
+    /// scrolled into view and nothing is selected, so clicking that parent still opens it.
+    private func reveal(_ url: URL) async {
+        await rootLoadTask?.value
+        guard !Task.isCancelled else { return }
+        var item: FileItem = rootItem
+        while !Self.isSame(item.url, url) {
+            if item.needsChildLoading {
+                await item.loadChildrenAsync(showsHiddenFiles: false)
+                guard !Task.isCancelled else { return }
+                withoutNavigating {
+                    if item === rootItem {
+                        outlineView.reloadData()
+                    } else {
+                        outlineView.reloadItem(item, reloadChildren: true)
+                    }
+                }
+            }
+            if item !== rootItem {
+                withoutNavigating { outlineView.expandItem(item) }
+            }
+            guard let next = Self.child(of: item, towards: url) else { break }
+            item = next
+        }
+
+        let row = outlineView.row(forItem: item)
+        withoutNavigating {
+            if row >= 0, Self.isSame(item.url, url) {
                 outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-                outlineView.scrollRowToVisible(row)
+            } else {
+                outlineView.deselectAll(nil)
             }
-            return
         }
-
-        guard let targetURL = pathComponents.safe(at: index) else { return }
-        let isUserHomeFolder = item.url.path == FileManager.default.homeDirectoryForCurrentUser.path
-
-        outlineView.expandItem(item)
-
-        if item.needsChildLoading && !isUserHomeFolder {
-            // loadChildren is synchronous; its only closure parameter is an error handler.
-            item.loadChildren(showsHiddenFiles: false)
-            outlineView.reloadItem(item, reloadChildren: true)
-            outlineView.expandItem(item)
-        }
-        continueExpandingPath(pathComponents: pathComponents, currentItem: item, targetURL: targetURL, index: index)
+        if row >= 0 { outlineView.scrollRowToVisible(row) }
     }
-    
-    private func continueExpandingPath(pathComponents: [URL], currentItem: FileItem, targetURL: URL, index: Int) {
-        if let children = currentItem.children {
-            for child in children where child.url == targetURL {
-                expandAndSelectPath(pathComponents: pathComponents, currentItem: child, index: index + 1)
-                return
+
+    /// Runs a programmatic outline change whose selection notifications must not navigate.
+    private func withoutNavigating(_ change: () -> Void) {
+        let wasUpdating = isUpdatingProgrammatically
+        isUpdatingProgrammatically = true
+        change()
+        isUpdatingProgrammatically = wasUpdating
+    }
+
+    /// The child that is, or contains, `url`. The root lists the home folder next to /Users,
+    /// so the deepest match wins.
+    private static func child(of item: FileItem, towards url: URL) -> FileItem? {
+        // Children of a symlinked folder have resolved paths.
+        let targets = [url.standardizedFileURL.path, url.resolvingSymlinksInPath().path]
+        return (item.children ?? [])
+            .filter { child in
+                let path = child.url.standardizedFileURL.path
+                return targets.contains { $0 == path || $0.hasPrefix(path + "/") }
             }
-        }
-        
-        let row = outlineView.row(forItem: currentItem)
-        if row >= 0 {
-            outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-            outlineView.scrollRowToVisible(row)
-        }
+            .max { $0.url.path.count < $1.url.path.count }
+    }
+
+    private static func isSame(_ lhs: URL, _ rhs: URL) -> Bool {
+        lhs.standardizedFileURL.path == rhs.standardizedFileURL.path
+            || lhs.resolvingSymlinksInPath().path == rhs.resolvingSymlinksInPath().path
     }
     
     @objc private func outlineViewAction(_ sender: NSOutlineView) {
@@ -254,7 +277,7 @@ extension FolderOutlineViewController: NSOutlineViewDataSource, NSOutlineViewDel
     }
     
     func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard let outlineView = notification.object as? NSOutlineView else { return }
+        guard !isUpdatingProgrammatically, let outlineView = notification.object as? NSOutlineView else { return }
         let selectedRow = outlineView.selectedRow
         guard selectedRow >= 0 else { return }
         if let fileItem = outlineView.item(atRow: selectedRow) as? FileItem {
@@ -268,7 +291,7 @@ extension FolderOutlineViewController: NSOutlineViewDataSource, NSOutlineViewDel
             Task { [weak self] in
                 await expandedItem.loadChildrenAsync(showsHiddenFiles: false)
                 await MainActor.run {
-                    self?.outlineView.reloadItem(expandedItem, reloadChildren: true)
+                    self?.withoutNavigating { self?.outlineView.reloadItem(expandedItem, reloadChildren: true) }
                 }
             }
         }
@@ -292,7 +315,7 @@ extension FolderOutlineViewController: NSOutlineViewDataSource, NSOutlineViewDel
         Task { [weak self] in
             await targetItem.loadChildrenAsync(showsHiddenFiles: false)
             await MainActor.run {
-                self?.outlineView.reloadItem(targetItem, reloadChildren: true)
+                self?.withoutNavigating { self?.outlineView.reloadItem(targetItem, reloadChildren: true) }
             }
         }
         return succeeded
@@ -307,19 +330,13 @@ extension FolderOutlineViewController: NSMenuDelegate {
          menu.item(withTitle: "Open")?.isEnabled = hasSelection
          menu.item(withTitle: "Open in New Tab")?.isEnabled = hasSelection
          menu.item(withTitle: "Show in Finder")?.isEnabled = hasSelection
-         
-        // Add to Favorites / Remove from Favorites logic could be injected or just omitted for simplicity in this refactor step
-         // (User did not explicitly ask for it to be removed, but did not ask for it in the plan detail, I'll add "Add to favorites" if possible)
-         
-         // Let's omit "Add to/Remove from Favorites" in FolderExplorer for now or implementation later.
-         // Actually, I can check SettingsStore directly if I want.
     }
 }
 
 // MARK: - SettingsStoreDelegate
 extension FolderOutlineViewController: SettingsStoreDelegate {
     func settingsStoreDidUpdateAccentColor(_ settingsStore: SettingsStoreProtocol) {
-        outlineView.reloadData()
+        withoutNavigating { outlineView.reloadData() }
     }
     
     func settingsStore(_ settingsStore: SettingsStoreProtocol, hiddenFilesStateDidChange isVisible: Bool) {}

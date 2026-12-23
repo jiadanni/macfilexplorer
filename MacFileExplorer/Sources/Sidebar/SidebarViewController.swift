@@ -9,6 +9,14 @@ class SidebarViewController: NSViewController {
     private var locationsVC: LocationsViewController!
     private var folderOutlineVC: FolderOutlineViewController!
     
+    private let splitView = SidebarSplitView()
+    private var favoritesContainer: NSView!
+    private var locationsContainer: NSView!
+    private var folderContainer: NSView!
+    /// Sections currently shown above Folders; nil until the first setup.
+    private(set) var visibleSections: [SidebarSection]?
+    private var needsSectionLayout = false
+
     private let settings: SettingsStoreProtocol
 
     init(settings: SettingsStoreProtocol = SettingsStore.shared) {
@@ -21,6 +29,10 @@ class SidebarViewController: NSViewController {
         super.init(coder: coder)
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func loadView() {
         view = ChromeSurfaceView(fillColor: AppDesignSystem.Chrome.barBackground)
         view.frame = NSRect(x: 0, y: 0, width: 200, height: 600)
@@ -28,150 +40,124 @@ class SidebarViewController: NSViewController {
     }
     
     private func setupUI() {
-        // Create the top-level split view (sections stay resizable, dividers are invisible)
-        let mainSplitView = SidebarSplitView()
-        mainSplitView.isVertical = false
-        mainSplitView.dividerStyle = .thin
-        mainSplitView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(mainSplitView)
+        // Sections stay resizable, dividers are invisible
+        splitView.isVertical = false
+        splitView.dividerStyle = .thin
+        splitView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(splitView)
 
         NSLayoutConstraint.activate([
-            mainSplitView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            mainSplitView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            mainSplitView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            mainSplitView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            splitView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            splitView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            splitView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            splitView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        // Create the nested split view for the bottom sections
-        let bottomSplitView = SidebarSplitView()
-        bottomSplitView.isVertical = false
-        bottomSplitView.dividerStyle = .thin
-
-        // Favorites section
         favoritesVC = FavoritesViewController(settings: settings)
         favoritesVC.delegate = self
-        addChild(favoritesVC)
-        
-        let favoritesContainer = NSView()
-        let favoritesHeader = createSectionHeader(title: L10n.text("Favorites"))
-        favoritesVC.view.translatesAutoresizingMaskIntoConstraints = false
-        
-        // Ensure favoritesVC view has a minimum height
-        favoritesVC.view.heightAnchor.constraint(greaterThanOrEqualToConstant: 100).isActive = true
+        favoritesContainer = makeSection(title: L10n.text("Favorites"), content: favoritesVC, minimumHeight: 100)
 
-        let favoritesStack = NSStackView(views: [favoritesHeader, favoritesVC.view])
-        favoritesStack.orientation = .vertical
-        favoritesStack.spacing = 0
-        favoritesStack.translatesAutoresizingMaskIntoConstraints = false
-        favoritesContainer.addSubview(favoritesStack)
-        
-        NSLayoutConstraint.activate([
-            favoritesStack.topAnchor.constraint(equalTo: favoritesContainer.topAnchor),
-            favoritesStack.leadingAnchor.constraint(equalTo: favoritesContainer.leadingAnchor),
-            favoritesStack.trailingAnchor.constraint(equalTo: favoritesContainer.trailingAnchor),
-            favoritesStack.bottomAnchor.constraint(equalTo: favoritesContainer.bottomAnchor)
-        ])
-        
-        mainSplitView.addArrangedSubview(favoritesContainer)
-
-        // Locations section
         locationsVC = LocationsViewController(settings: settings)
         locationsVC.delegate = self
-        addChild(locationsVC)
-        
-        let locationsContainer = NSView()
-        let locationsHeader = createSectionHeader(title: L10n.text("Locations"))
-        locationsVC.view.translatesAutoresizingMaskIntoConstraints = false
-        locationsVC.view.heightAnchor.constraint(greaterThanOrEqualToConstant: 100).isActive = true
-        
-        let locationsStack = NSStackView(views: [locationsHeader, locationsVC.view])
-        locationsStack.orientation = .vertical
-        locationsStack.spacing = 0
-        locationsStack.translatesAutoresizingMaskIntoConstraints = false
-        locationsContainer.addSubview(locationsStack)
-        
-        NSLayoutConstraint.activate([
-            locationsStack.topAnchor.constraint(equalTo: locationsContainer.topAnchor),
-            locationsStack.leadingAnchor.constraint(equalTo: locationsContainer.leadingAnchor),
-            locationsStack.trailingAnchor.constraint(equalTo: locationsContainer.trailingAnchor),
-            locationsStack.bottomAnchor.constraint(equalTo: locationsContainer.bottomAnchor)
-        ])
-        
-        bottomSplitView.addArrangedSubview(locationsContainer)
+        // Volumes are read in the background, so their number is unknown at the first layout.
+        locationsVC.onInitialLoad = { [weak self] in self?.resizeSectionsToContent() }
+        locationsContainer = makeSection(title: L10n.text("Locations"), content: locationsVC, minimumHeight: 100)
 
-        // Folder Explorer section
         folderOutlineVC = FolderOutlineViewController(settings: settings)
         folderOutlineVC.delegate = self
-        addChild(folderOutlineVC)
-        
-        let folderContainer = NSView()
-        let folderHeader = createSectionHeader(title: L10n.text("Folders"))
-        folderOutlineVC.view.translatesAutoresizingMaskIntoConstraints = false
-        folderOutlineVC.view.heightAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
-        
-        let folderStack = NSStackView(views: [folderHeader, folderOutlineVC.view])
-        folderStack.orientation = .vertical
-        folderStack.spacing = 0
-        folderStack.translatesAutoresizingMaskIntoConstraints = false
-        folderContainer.addSubview(folderStack)
-        
-        NSLayoutConstraint.activate([
-            folderStack.topAnchor.constraint(equalTo: folderContainer.topAnchor),
-            folderStack.leadingAnchor.constraint(equalTo: folderContainer.leadingAnchor),
-            folderStack.trailingAnchor.constraint(equalTo: folderContainer.trailingAnchor),
-            folderStack.bottomAnchor.constraint(equalTo: folderContainer.bottomAnchor)
-        ])
-        
-        bottomSplitView.addArrangedSubview(folderContainer)
-        mainSplitView.addArrangedSubview(bottomSplitView)
+        folderContainer = makeSection(title: L10n.text("Folders"), content: folderOutlineVC, minimumHeight: 150)
 
-        // Set equal proportions logic
-        mainSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 0) // Favorites
-        mainSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 1) // Bottom Split (Locations + Folder)
-        
-        bottomSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 0) // Locations
-        bottomSplitView.setHoldingPriority(.defaultLow, forSubviewAt: 1) // Folder Explorer
+        applySectionSettings()
+
+        // The Settings window writes these keys straight to UserDefaults.
+        NotificationCenter.default.addObserver(self, selector: #selector(defaultsDidChange(_:)), name: UserDefaults.didChangeNotification, object: nil)
     }
 
-    private var initialLayoutDone = false
+    /// A header above the content of a child view controller.
+    private func makeSection(title: String, content: NSViewController, minimumHeight: CGFloat) -> NSView {
+        addChild(content)
+        content.view.translatesAutoresizingMaskIntoConstraints = false
+        content.view.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight).isActive = true
+
+        let stack = NSStackView(views: [createSectionHeader(title: title), content.view])
+        stack.orientation = .vertical
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: container.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+        return container
+    }
+
+    // MARK: - Section visibility and order
+
+    /// UserDefaults posts this on whichever thread made the change.
+    @objc private func defaultsDidChange(_ notification: Notification) {
+        Task { @MainActor [weak self] in self?.applySectionSettings() }
+    }
+
+    /// Rebuilds the section list if the settings ask for a different one.
+    private func applySectionSettings() {
+        let sections = SidebarSection.visible(in: settings)
+        guard sections != visibleSections else { return }
+        visibleSections = sections
+
+        for subview in splitView.arrangedSubviews {
+            splitView.removeArrangedSubview(subview)
+            subview.removeFromSuperview()
+        }
+        sections.forEach { splitView.addArrangedSubview(container(for: $0)) }
+        splitView.addArrangedSubview(folderContainer)
+        // Folders takes up the slack when the window is resized.
+        for index in splitView.arrangedSubviews.indices {
+            let isFolders = index == sections.count
+            splitView.setHoldingPriority(isFolders ? .defaultLow : .defaultLow + 1, forSubviewAt: index)
+        }
+        resizeSectionsToContent()
+    }
+
+    private func container(for section: SidebarSection) -> NSView {
+        switch section {
+        case .favorites: return favoritesContainer
+        case .locations: return locationsContainer
+        }
+    }
+
+    private func contentHeight(of section: SidebarSection) -> CGFloat {
+        switch section {
+        case .favorites: return favoritesVC.contentHeight
+        case .locations: return locationsVC.contentHeight
+        }
+    }
+
+    private func resizeSectionsToContent() {
+        needsSectionLayout = true
+        view.needsLayout = true
+    }
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        
-        // Only perform initial layout once to avoid fighting user resizing
-        guard !initialLayoutDone else { return }
-        
-        if let mainSplitView = view.subviews.first as? NSSplitView,
-           let bottomSplitView = mainSplitView.arrangedSubviews.safe(at: 1) as? NSSplitView {
 
-            let totalHeight = mainSplitView.bounds.height
-            guard totalHeight > 0 else { return }
-            
-            let mainDividerThickness = mainSplitView.dividerThickness
-            let headerHeight = SidebarMetrics.headerHeight
-            
-            // Calculate ideal heights based on content
-            let favoritesContentHeight = favoritesVC.contentHeight + headerHeight
-            let locationsContentHeight = locationsVC.contentHeight + headerHeight
-            
-            // Minimum heights to ensure visibility
-            let minSectHeight: CGFloat = 100.0
-            let targetSectHeight = totalHeight / 3.0
-            
-            // Calculate Favorites height: at least content height (if small), 
-            // but not more than 1/3 if it's large, unless there is plenty of space.
-            // If favorites is tiny (e.g. 2 items = ~64px), we don't want to give it 1/3 of the screen.
-            let favoritesHeight = max(minSectHeight, min(targetSectHeight, favoritesContentHeight + 10))
-            
-            mainSplitView.setPosition(favoritesHeight, ofDividerAt: 0)
-            
-            // Now distribute the rest between Locations and Folder Explorer
-            let remainingHeight = totalHeight - favoritesHeight - mainDividerThickness
-            let locationsHeight = max(minSectHeight, min(remainingHeight / 2.0, locationsContentHeight + 10))
-            
-            bottomSplitView.setPosition(locationsHeight, ofDividerAt: 0)
-            
-            initialLayoutDone = true
+        // Only when the sections changed, to avoid fighting user resizing
+        guard needsSectionLayout, splitView.bounds.height > 0 else { return }
+        needsSectionLayout = false
+
+        // Each section gets the height of its content, but at most a third of the sidebar.
+        let minimumHeight: CGFloat = 100
+        let maximumHeight = splitView.bounds.height / 3
+        var position: CGFloat = 0
+        for (index, section) in (visibleSections ?? []).enumerated() {
+            let idealHeight = contentHeight(of: section) + SidebarMetrics.headerHeight + 10
+            position += max(minimumHeight, min(maximumHeight, idealHeight))
+            splitView.setPosition(position, ofDividerAt: index)
+            position += splitView.dividerThickness
         }
     }
 

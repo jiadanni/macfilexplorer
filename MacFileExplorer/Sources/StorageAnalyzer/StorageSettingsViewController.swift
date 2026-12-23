@@ -136,8 +136,7 @@ class StorageSettingsViewController: NSViewController {
     }
     
     @objc private func launchAnalyzerClicked() {
-        let analyzerWindow = StorageAnalyzerWindowController()
-        analyzerWindow.showWindow(nil)
+        StorageAnalyzerWindowController.show()
     }
     
     @objc private func openSystemSettingsClicked() {

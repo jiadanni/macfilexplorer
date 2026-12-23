@@ -165,31 +165,75 @@ class StorageAnalyzerEngineTests: XCTestCase {
     
     // MARK: - Cancellation Tests
     
-    @MainActor func testCancel_StopsScanning() {
-        let expectation = self.expectation(description: "Scan cancelled")
-        
-        // Create many files to ensure scan takes time
-        for i in 0..<20 {
-            let file = testDirectoryURL.appendingPathComponent("file\(i).txt")
-            try? "content\(i)".write(to: file, atomically: true, encoding: .utf8)
+    @MainActor func testCancel_ReportsCancellationOnceAndNothingElse() async throws {
+        for index in 0..<20 {
+            try "content".write(to: testDirectoryURL.appendingPathComponent("file\(index).txt"), atomically: true, encoding: .utf8)
         }
-        
-        mockDelegate.didCancelCount = 0
-        
+
         sut.startScan(url: testDirectoryURL, delegate: mockDelegate)
-        
-        // Cancel after short delay
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            self.sut.cancel()
-        }
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            expectation.fulfill()
-        }
-        
-        waitForExpectations(timeout: 5.0)
+        sut.cancel()
+        sut.cancel()
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        XCTAssertEqual(mockDelegate.didCancelCount, 1)
+        XCTAssertEqual(mockDelegate.didCompleteCount, 0)
+        XCTAssertEqual(mockDelegate.didFailCount, 0)
     }
-    
+
+    @MainActor func testCancel_AfterCompletion_ReportsNothing() async throws {
+        sut.startScan(url: testDirectoryURL, delegate: mockDelegate)
+        try await waitUntil { self.mockDelegate.didCompleteCount == 1 }
+
+        sut.cancel()
+
+        XCTAssertEqual(mockDelegate.didCancelCount, 0)
+    }
+
+    @MainActor func testNewScan_SupersedesFailingScan_WithoutReportingItsFailure() async throws {
+        let missing = testDirectoryURL.appendingPathComponent("missing")
+
+        sut.startScan(url: missing, delegate: mockDelegate)
+        sut.startScan(url: testDirectoryURL, delegate: mockDelegate)
+        try await waitUntil { self.mockDelegate.didCompleteCount == 1 }
+        try await Task.sleep(nanoseconds: 200_000_000)
+
+        XCTAssertEqual(mockDelegate.didFailCount, 0)
+        XCTAssertEqual(mockDelegate.didCompleteCount, 1)
+        XCTAssertEqual(mockDelegate.lastRootItem?.url, testDirectoryURL)
+    }
+
+    @MainActor func testBypassCache_SeesFilesAddedSinceTheLastScan() async throws {
+        sut.startScan(url: testDirectoryURL, delegate: mockDelegate)
+        try await waitUntil { self.mockDelegate.didCompleteCount == 1 }
+        try Data(count: 10).write(to: testDirectoryURL.appendingPathComponent("new.dat"))
+
+        sut.startScan(url: testDirectoryURL, delegate: mockDelegate)
+        try await waitUntil { self.mockDelegate.didCompleteCount == 2 }
+        XCTAssertEqual(mockDelegate.lastRootItem?.fileCount, 0, "a repeated scan is served from the cache")
+
+        sut.startScan(url: testDirectoryURL, delegate: mockDelegate, bypassCache: true)
+        try await waitUntil { self.mockDelegate.didCompleteCount == 3 }
+        XCTAssertEqual(mockDelegate.lastRootItem?.fileCount, 1)
+    }
+
+    @MainActor func testCategoryBreakdown_AddsUpToTotal_WhenSmallFilesAreNotListed() async throws {
+        let nested = testDirectoryURL.appendingPathComponent("nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data(count: 5_000).write(to: testDirectoryURL.appendingPathComponent("a.jpg"))
+        try Data(count: 5_000).write(to: nested.appendingPathComponent("b.txt"))
+        try Data(count: 500_000).write(to: nested.appendingPathComponent("c.mov"))
+
+        var options = StorageAnalyzerEngine.ScanOptions.default
+        options.minimumSize = 100_000
+        sut.startScan(url: testDirectoryURL, options: options, delegate: mockDelegate)
+        try await waitUntil { self.mockDelegate.didCompleteCount == 1 }
+
+        let root = try XCTUnwrap(mockDelegate.lastRootItem)
+        XCTAssertGreaterThan(root.totalSize, 500_000)
+        XCTAssertEqual(root.categoryBreakdown().values.reduce(0, +), root.totalSize)
+        XCTAssertEqual(root.fileCount, 3)
+    }
+
     // MARK: - Scan Options Tests
     
     @MainActor func testScanOptions_SkipHiddenFiles() {
@@ -216,46 +260,6 @@ class StorageAnalyzerEngineTests: XCTestCase {
         
         waitForExpectations(timeout: 5.0)
         XCTAssertTrue(mockDelegate.didCompleteCount > 0, "Should skip hidden files")
-    }
-    
-    // MARK: - Smart Filter Tests
-    
-    func testFindLargeFiles_FiltersCorrectly() {
-        // Create test files
-        let smallFile = testDirectoryURL.appendingPathComponent("small.txt")
-        let largeFile = testDirectoryURL.appendingPathComponent("large.dat")
-        
-        let smallContent = String(repeating: "x", count: 100)
-        let largeContent = String(repeating: "y", count: 1000000) // ~1MB
-        
-        try? smallContent.write(to: smallFile, atomically: true, encoding: .utf8)
-        try? largeContent.write(to: largeFile, atomically: true, encoding: .utf8)
-        
-        // Create a mock root item for testing
-        let rootFileItem = FileItem(url: testDirectoryURL)
-        let rootStorageItem = StorageItem(fileItem: rootFileItem)
-        
-        // Test the filter
-        let largeFiles = StorageAnalyzerEngine.findLargeFiles(in: rootStorageItem, threshold: 500000) // 500KB
-        
-        // Results depend on actual scan, just verify method works
-        XCTAssertNotNil(largeFiles, "Should return array of large files")
-    }
-    
-    func testFindDuplicates_IdentifiesDuplicates() {
-        // Create duplicate files
-        let dup1 = testDirectoryURL.appendingPathComponent("dup1.txt")
-        let dup2 = testDirectoryURL.appendingPathComponent("dup2.txt")
-        
-        try? "same content".write(to: dup1, atomically: true, encoding: .utf8)
-        try? "same content".write(to: dup2, atomically: true, encoding: .utf8)
-        
-        let rootFileItem = FileItem(url: testDirectoryURL)
-        let rootStorageItem = StorageItem(fileItem: rootFileItem)
-        
-        let duplicates = StorageAnalyzerEngine.findDuplicates(in: rootStorageItem)
-        
-        XCTAssertNotNil(duplicates, "Should return duplicate groups")
     }
     
     // MARK: - Cache Tests

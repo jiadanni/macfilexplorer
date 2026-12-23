@@ -44,11 +44,20 @@ private actor StorageAnalyzerCache {
         cache.removeAll()
     }
 
+    /// Drops every result whose totals include, or are included in, `url`.
     func invalidate(for url: URL) {
-        let matchingKeys = cache.keys.filter { $0.url == url }
+        let path = url.standardizedFileURL.path
+        let matchingKeys = cache.keys.filter {
+            let cached = $0.url.standardizedFileURL.path
+            return Self.contains(path, cached) || Self.contains(cached, path)
+        }
         for key in matchingKeys {
             cache.removeValue(forKey: key)
         }
+    }
+
+    private static func contains(_ ancestor: String, _ path: String) -> Bool {
+        ancestor == path || path.hasPrefix(ancestor.hasSuffix("/") ? ancestor : ancestor + "/")
     }
 }
 
@@ -100,11 +109,16 @@ class StorageAnalyzerEngine {
     private let control = ScanControl()
     private var scanTask: Task<Void, Never>?
 
-    @Atomic private var isCancelled = false
     @Atomic private var isPaused = false
-    /// Identifies the current scan. A new scan (or cancel) bumps it, which stops any older
-    /// scan still running, instead of sharing one resettable flag between them.
-    @Atomic private var scanGeneration = 0
+
+    /// Identifies the current scan and whether it still owes the delegate a final callback.
+    /// Both live behind one lock so that exactly one of complete, fail or cancel is reported
+    /// per scan, and a superseded scan reports nothing.
+    private struct ScanState {
+        var generation = 0
+        var isActive = false
+    }
+    @Atomic private var scanState = ScanState()
     @Atomic private var lastProgressTime: CFAbsoluteTime = 0
 
     /// Mount points that are never descended into unless the scan root is inside them:
@@ -129,7 +143,11 @@ class StorageAnalyzerEngine {
         static let `default` = ScanOptions()
     }
 
-    private var options: ScanOptions = .default
+    /// What one scan needs to know. Passed along so that a newer scan cannot change it.
+    private struct Scan {
+        let generation: Int
+        let options: ScanOptions
+    }
 
     /// Cache for repeated scans
     private static let cacheStore = StorageAnalyzerCache()
@@ -138,18 +156,18 @@ class StorageAnalyzerEngine {
     // MARK: - Public Methods
 
     /// Starts scanning a directory
-    func startScan(url: URL, options: ScanOptions = .default, delegate: StorageAnalyzerDelegate? = nil) {
+    /// - Parameter bypassCache: scan the disk even if a recent result for the same request exists.
+    func startScan(url: URL, options: ScanOptions = .default, delegate: StorageAnalyzerDelegate? = nil, bypassCache: Bool = false) {
         self.rootURL = url
-        self.options = options
         self.delegate = delegate
         scanTask?.cancel()
 
         // Supersede any running scan synchronously, before the new task exists.
-        let generation = $scanGeneration.update { value -> Int in
-            value += 1
-            return value
+        let generation = $scanState.update { state -> Int in
+            state.generation += 1
+            state.isActive = true
+            return state.generation
         }
-        isCancelled = false
         isPaused = false
 
         let cacheKey = StorageAnalyzerCacheKey(url: url, options: options)
@@ -158,30 +176,60 @@ class StorageAnalyzerEngine {
             await self.control.reset()
 
             // Check cache first
-            if let cached = await Self.cacheStore.cachedResult(for: cacheKey),
+            if !bypassCache,
+               let cached = await Self.cacheStore.cachedResult(for: cacheKey),
                Date().timeIntervalSince(cached.timestamp) < Self.cacheValidityDuration {
-                guard !self.isStale(generation) else { return }
                 await MainActor.run {
+                    guard self.finish(generation) else { return }
+                    self.rootItem = cached.item
                     self.delegate?.analyzerDidComplete(rootItem: cached.item, duration: 0)
                 }
                 return
             }
 
-            await self.performScan(url: url, generation: generation)
+            await self.performScan(url: url, scan: Scan(generation: generation, options: options))
         }
     }
 
     /// True once this scan was cancelled or replaced by a newer one.
     private func isStale(_ generation: Int) -> Bool {
-        isCancelled || scanGeneration != generation
+        let state = scanState
+        return !state.isActive || state.generation != generation
     }
 
-    /// Cancels the current scan
+    /// Claims the right to send the final callback for `generation`.
+    /// Returns false if the scan was cancelled, superseded or already reported.
+    private func finish(_ generation: Int) -> Bool {
+        $scanState.update { state -> Bool in
+            guard state.isActive, state.generation == generation else { return false }
+            state.isActive = false
+            return true
+        }
+    }
+
+    /// Cancels the current scan and reports `analyzerWasCancelled()` once.
+    /// Does nothing if no scan is running.
     func cancel() {
-        isCancelled = true
-        $scanGeneration.update { $0 += 1 }
+        let cancelledGeneration = $scanState.update { state -> Int? in
+            guard state.isActive else { return nil }
+            state.isActive = false
+            return state.generation
+        }
+        guard let cancelledGeneration else { return }
+        isPaused = false
         scanTask?.cancel()
-        Task { await control.cancel() }
+        Task { [control] in await control.cancel() }
+
+        // The scanner cannot report this itself: it unwinds as soon as it sees it is stale.
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { self.delegate?.analyzerWasCancelled() }
+        } else {
+            Task { @MainActor [weak self] in
+                // A scan started in the meantime owns the delegate now.
+                guard let self, self.scanState.generation == cancelledGeneration else { return }
+                self.delegate?.analyzerWasCancelled()
+            }
+        }
     }
 
     /// Pauses the current scan
@@ -212,18 +260,16 @@ class StorageAnalyzerEngine {
 
     // MARK: - Private Methods
 
-    private static func cachedResult(for key: StorageAnalyzerCacheKey) async -> (item: StorageItem, timestamp: Date)? {
-        await cacheStore.cachedResult(for: key)
-    }
-
     private static func storeCache(item: StorageItem, for key: StorageAnalyzerCacheKey) async {
         await cacheStore.store(item: item, for: key)
     }
 
-    private func performScan(url: URL, generation: Int) async {
+    private func performScan(url: URL, scan: Scan) async {
+        let generation = scan.generation
         let startTime = Date()
 
         await MainActor.run {
+            guard !self.isStale(generation) else { return }
             self.delegate?.analyzerDidStart(totalItems: 0)
         }
 
@@ -237,51 +283,45 @@ class StorageAnalyzerEngine {
             var visitedPaths = Set<String>()
 
             // Scan recursively with cycle detection
-            try await scanDirectory(item: root, itemsScanned: &itemsScanned, totalSize: &totalSize, currentDepth: 0, visitedPaths: &visitedPaths, generation: generation)
+            try await scanDirectory(item: root, itemsScanned: &itemsScanned, totalSize: &totalSize, currentDepth: 0, visitedPaths: &visitedPaths, scan: scan)
 
-            // Superseded by a newer scan: that scan owns the delegate now.
-            if scanGeneration != generation { return }
-
-            // Check if cancelled
-            if isCancelled {
-                await MainActor.run {
-                    self.delegate?.analyzerWasCancelled()
-                }
-                return
-            }
+            // Superseded by a newer scan, or cancelled (which cancel() already reported).
+            if isStale(generation) { return }
 
             // Post-process: sort children by size
             root.sortChildrenBySize()
             root.recalculatePercentages()
 
-            self.rootItem = root
-
             // Cache the result
-            let cacheKey = StorageAnalyzerCacheKey(url: url, options: self.options)
+            let cacheKey = StorageAnalyzerCacheKey(url: url, options: scan.options)
             await Self.storeCache(item: root, for: cacheKey)
 
             let duration = Date().timeIntervalSince(startTime)
 
             await MainActor.run {
+                guard self.finish(generation) else { return }
+                self.rootItem = root
                 self.delegate?.analyzerDidComplete(rootItem: root, duration: duration)
             }
 
         } catch {
             await MainActor.run {
+                guard self.finish(generation) else { return }
                 self.delegate?.analyzerDidFail(error: error.localizedDescription)
             }
         }
     }
 
-    private func scanDirectory(item: StorageItem, itemsScanned: inout Int, totalSize: inout Int64, currentDepth: Int = 0, visitedPaths: inout Set<String>, generation: Int) async throws {
+    private func scanDirectory(item: StorageItem, itemsScanned: inout Int, totalSize: inout Int64, currentDepth: Int = 0, visitedPaths: inout Set<String>, scan: Scan) async throws {
+        let options = scan.options
         // Check for cancellation
-        if isStale(generation) { return }
+        if isStale(scan.generation) { return }
 
         // Handle pause
         if isPaused {
             await control.wait()
         }
-        if isStale(generation) { return }
+        if isStale(scan.generation) { return }
 
         // Depth limit to prevent unbounded recursion
         guard currentDepth < options.maxDepth else {
@@ -293,7 +333,7 @@ class StorageAnalyzerEngine {
             // File - just count it
             itemsScanned += 1
             totalSize += item.totalSize
-            await reportProgress(path: item.url.path, itemsScanned: itemsScanned, totalSize: totalSize)
+            await reportProgress(path: item.url.path, itemsScanned: itemsScanned, totalSize: totalSize, generation: scan.generation)
             return
         }
 
@@ -346,13 +386,13 @@ class StorageAnalyzerEngine {
 
         while let fileURL = enumerator.nextObject() as? URL {
             // Check for cancellation
-            if isStale(generation) { return }
+            if isStale(scan.generation) { return }
 
             // Handle pause
             if isPaused {
                 await control.wait()
             }
-            if isStale(generation) { return }
+            if isStale(scan.generation) { return }
 
             do {
                 let resourceValues = try fileURL.resourceValues(forKeys: keySet)
@@ -377,7 +417,7 @@ class StorageAnalyzerEngine {
 
                 // Recurse if directory (with depth check and cycle detection)
                 if childStorageItem.isDirectory {
-                    try await scanDirectory(item: childStorageItem, itemsScanned: &itemsScanned, totalSize: &totalSize, currentDepth: currentDepth + 1, visitedPaths: &visitedPaths, generation: generation)
+                    try await scanDirectory(item: childStorageItem, itemsScanned: &itemsScanned, totalSize: &totalSize, currentDepth: currentDepth + 1, visitedPaths: &visitedPaths, scan: scan)
                 } else {
                     itemsScanned += 1
                     totalSize += childStorageItem.totalSize
@@ -385,14 +425,14 @@ class StorageAnalyzerEngine {
 
                 // Skip if below minimum size threshold
                 if childStorageItem.totalSize < options.minimumSize {
-                    item.addUnretainedChild(size: childStorageItem.totalSize, isDirectory: childStorageItem.isDirectory, fileCount: childStorageItem.fileCount, folderCount: childStorageItem.folderCount)
+                    item.addUnretainedChild(childStorageItem)
                     continue
                 }
 
                 // For non-directories, if smaller than smallFileAggregationThreshold and we have large collections,
                 // we still account for size and count in totals without retaining a leaf object in RAM.
                 if !childStorageItem.isDirectory && options.smallFileAggregationThreshold > 0 && childStorageItem.totalSize < options.smallFileAggregationThreshold {
-                    item.addUnretainedChild(size: childStorageItem.totalSize, isDirectory: false)
+                    item.addUnretainedChild(childStorageItem)
                 } else {
                     childItems.append(childStorageItem)
                 }
@@ -400,7 +440,7 @@ class StorageAnalyzerEngine {
                 // Report progress at most every 100 ms (a count-based check re-fired for
                 // every directory entry while the file count sat on a multiple of 100).
                 if shouldReportProgress() {
-                    await reportProgress(path: fileURL.path, itemsScanned: itemsScanned, totalSize: totalSize)
+                    await reportProgress(path: fileURL.path, itemsScanned: itemsScanned, totalSize: totalSize, generation: scan.generation)
                 }
 
             } catch {
@@ -426,50 +466,14 @@ class StorageAnalyzerEngine {
         }
     }
 
-    private func reportProgress(path: String, itemsScanned: Int, totalSize: Int64) async {
+    private func reportProgress(path: String, itemsScanned: Int, totalSize: Int64, generation: Int) async {
         await MainActor.run {
+            guard !self.isStale(generation) else { return }
             self.delegate?.analyzerDidProgress(
                 currentPath: path,
                 itemsScanned: itemsScanned,
                 totalSize: totalSize
             )
         }
-    }
-}
-
-// MARK: - Smart Filters
-extension StorageAnalyzerEngine {
-    /// Finds large files (>500MB by default)
-    static func findLargeFiles(in item: StorageItem, threshold: Int64 = 500 * 1024 * 1024) -> [StorageItem] {
-        return item.search { !$0.isDirectory && $0.totalSize >= threshold }
-    }
-
-    /// Finds duplicate files by name and size
-    static func findDuplicates(in item: StorageItem) -> [[StorageItem]] {
-        let allFiles = item.search { !$0.isDirectory }
-
-        var filesBySignature: [String: [StorageItem]] = [:]
-
-        for file in allFiles {
-            let signature = "\(file.name)_\(file.totalSize)"
-            filesBySignature[signature, default: []].append(file)
-        }
-
-        return filesBySignature.values.filter { $0.count > 1 }
-    }
-
-    /// Finds old files (not modified in >1 year)
-    static func findOldFiles(in item: StorageItem) -> [StorageItem] {
-        return item.search { $0.isOld }
-    }
-
-    /// Finds cache and temporary files
-    static func findCacheFiles(in item: StorageItem) -> [StorageItem] {
-        return item.search { $0.isCacheOrTemp }
-    }
-
-    /// Finds items in Downloads folder
-    static func findDownloads(in item: StorageItem) -> [StorageItem] {
-        return item.search { $0.url.path.contains("/Downloads/") }
     }
 }

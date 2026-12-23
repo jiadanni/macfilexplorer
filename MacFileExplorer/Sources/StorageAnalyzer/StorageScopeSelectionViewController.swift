@@ -266,6 +266,14 @@ class StorageScopeSelectionViewController: NSViewController {
         }
     }
 
+    /// Converts the "minimum size" field to bytes. Text and negative numbers mean no minimum;
+    /// values too large to represent are capped instead of overflowing.
+    static func minimumSizeBytes(fromMegabytes text: String) -> Int64 {
+        guard let megabytes = Int64(text.trimmingCharacters(in: .whitespaces)), megabytes > 0 else { return 0 }
+        let (bytes, overflow) = megabytes.multipliedReportingOverflow(by: 1024 * 1024)
+        return overflow ? .max : bytes
+    }
+
     private func startScan(url: URL) {
         debugLog("StorageScopeSelection: startScan called for \(url.path)")
         debugLog("StorageScopeSelection: completionHandler is \(completionHandler == nil ? "nil" : "set")")
@@ -274,10 +282,7 @@ class StorageScopeSelectionViewController: NSViewController {
         var options = StorageAnalyzerEngine.ScanOptions()
         options.includeHiddenFiles = includeHiddenCheckbox.state == .on
 
-        if let minSizeText = minimumSizeTextField.stringValue.isEmpty ? nil : minimumSizeTextField.stringValue,
-           let minSizeMB = Int64(minSizeText) {
-            options.minimumSize = minSizeMB * 1024 * 1024 // Convert MB to bytes
-        }
+        options.minimumSize = Self.minimumSizeBytes(fromMegabytes: minimumSizeTextField.stringValue)
 
         // Save last scan path
         SettingsStore.shared.storageAnalyzerLastScanPath = url.path

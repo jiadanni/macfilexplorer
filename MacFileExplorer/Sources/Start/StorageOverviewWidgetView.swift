@@ -11,33 +11,127 @@ class StorageOverviewWidgetView: StartWidgetView {
 
     private var statusLabel: NSTextField!
     private var actionButton: NSButton!
-    private var hasFullDiskAccess: Bool = false
+    /// What the content view shows at the moment.
+    private enum Content { case none, placeholder, loading, overview, unavailable }
+    private var content = Content.none
 
-    init() {
+    private let hasFullDiskAccess: () -> Bool
+    private let scan: @Sendable () -> StorageOverviewScanner.Overview?
+    private let cache: Cache
+    private var scanTask: Task<Void, Never>?
+
+    /// The last result, shared by all Start pages so that switching tabs does not scan again.
+    @MainActor
+    final class Cache {
+        static let shared = Cache()
+        private static let validity: TimeInterval = 300
+        private var entry: (overview: StorageOverviewScanner.Overview, date: Date)?
+
+        var overview: StorageOverviewScanner.Overview? {
+            get {
+                guard let entry, Date().timeIntervalSince(entry.date) < Self.validity else { return nil }
+                return entry.overview
+            }
+            set { entry = newValue.map { ($0, Date()) } }
+        }
+    }
+
+    /// - Parameter scan: called off the main thread, in a task that is cancelled when the widget goes away.
+    init(hasFullDiskAccess: @escaping () -> Bool = StorageOverviewWidgetView.checkFullDiskAccess,
+         scan: @escaping @Sendable () -> StorageOverviewScanner.Overview? = { StorageOverviewScanner().run() },
+         cache: Cache? = nil) {
+        self.hasFullDiskAccess = hasFullDiskAccess
+        self.scan = scan
+        self.cache = cache ?? .shared
         super.init(title: "Storage Overview", icon: AppDesignSystem.Icons.storage, dismissible: false)
-        checkPermissions()
         setupContent()
     }
 
     required init?(coder: NSCoder) {
+        self.hasFullDiskAccess = Self.checkFullDiskAccess
+        self.scan = { StorageOverviewScanner().run() }
+        self.cache = .shared
         super.init(coder: coder)
-        checkPermissions()
         setupContent()
     }
 
-    private func checkPermissions() {
-        // Check Full Disk Access by attempting to read a protected directory
-        // This avoids triggering permission dialogs unless actually needed
-        let protectedPath = AppConfig.Paths.applicationSupport
-        hasFullDiskAccess = FileManager.default.isReadableFile(atPath: protectedPath)
+    deinit {
+        scanTask?.cancel()
     }
 
+    static func checkFullDiskAccess() -> Bool {
+        PermissionsManager.shared.checkPermissionStatus(for: .fullDiskAccess) == .granted
+    }
+
+    /// Shows whatever the current permission and cache allow. Never starts a second scan.
     override func setupContent() {
-        if hasFullDiskAccess {
-            setupGrantedView()
-        } else {
-            setupPlaceholderView()
+        guard hasFullDiskAccess() else {
+            cancelScan()
+            if content != .placeholder {
+                clearContent()
+                content = .placeholder
+                setupPlaceholderView()
+            }
+            return
         }
+        if let overview = cache.overview {
+            cancelScan()
+            show(overview)
+        } else if scanTask == nil {
+            startScan()
+        }
+    }
+
+    override func refresh() {
+        setupContent()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Another tab was selected or the window closed. refresh() starts over on return.
+        if window == nil { cancelScan() }
+    }
+
+    private func clearContent() {
+        contentView.subviews.forEach { $0.removeFromSuperview() }
+    }
+
+    private func cancelScan() {
+        scanTask?.cancel()
+        scanTask = nil
+    }
+
+    private func startScan() {
+        // Keep showing an outdated overview while the new one is being calculated.
+        if content != .overview {
+            clearContent()
+            content = .loading
+            setupMessageView("Calculating storage...")
+        }
+
+        let scan = self.scan
+        scanTask = Task.detached(priority: .utility) { [weak self] in
+            let overview = scan()
+            await MainActor.run { [weak self] in
+                // cancelScan() runs on the main actor too, so a cancelled scan never gets past this.
+                guard let self, !Task.isCancelled else { return }
+                self.scanTask = nil
+                if let overview {
+                    self.cache.overview = overview
+                    self.show(overview)
+                } else {
+                    self.clearContent()
+                    self.content = .unavailable
+                    self.setupMessageView("Unable to read disk info")
+                }
+            }
+        }
+    }
+
+    private func show(_ overview: StorageOverviewScanner.Overview) {
+        clearContent()
+        content = .overview
+        buildStorageUI(with: StorageInfo(overview))
     }
 
     private func setupPlaceholderView() {
@@ -81,38 +175,18 @@ class StorageOverviewWidgetView: StartWidgetView {
         ])
     }
 
-    private func setupGrantedView() {
-        // Show loading state first
-        let loadingLabel = AppDesignSystem.createLabel(
-            text: "Calculating storage...",
-            style: .body
-        )
-        loadingLabel.alignment = .center
-        loadingLabel.translatesAutoresizingMaskIntoConstraints = false
-        loadingLabel.textColor = .secondaryLabelColor
-        contentView.addSubview(loadingLabel)
+    private func setupMessageView(_ text: String) {
+        let label = AppDesignSystem.createLabel(text: text, style: .body)
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.textColor = .secondaryLabelColor
+        contentView.addSubview(label)
 
         NSLayoutConstraint.activate([
-            loadingLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 20),
-            loadingLabel.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            loadingLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20)
+            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 20),
+            label.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20)
         ])
-
-        // Calculate storage in background
-        Task { [weak self] in
-            guard let self else { return }
-            let storageInfo = await Task.detached(priority: .utility) {
-                self.getDiskStorageInfo()
-            }.value
-
-            await MainActor.run {
-                // Remove loading label
-                loadingLabel.removeFromSuperview()
-
-                // Build the actual UI
-                self.buildStorageUI(with: storageInfo)
-            }
-        }
     }
 
     private func buildStorageUI(with storageInfo: StorageInfo) {
@@ -187,161 +261,52 @@ class StorageOverviewWidgetView: StartWidgetView {
         delegate?.widgetDidRequestAction(.openStorageAnalyzer, widget: self)
     }
 
-    override func refresh() {
-        // Clear and rebuild based on current permissions
-        contentView.subviews.forEach { $0.removeFromSuperview() }
-        checkPermissions()
-        setupContent()
-    }
-
     // MARK: - Storage Data
 
-    private struct StorageCategory {
+    struct StorageCategory {
         let name: String
         let size: Int64
+        let isEstimate: Bool
         let color: NSColor
+
+        /// Legend text. An estimate is a lower bound, because the scan stopped early.
+        var caption: String { isEstimate ? "\(name) (estimate)" : name }
+        var toolTip: String { (isEstimate ? "At least " : "") + StorageInfo.formatBytes(size) }
     }
 
-    private struct StorageInfo {
+    struct StorageInfo {
         let volumeName: String
         let usageText: String
         let freeSpaceText: String
         let categories: [StorageCategory]
         let totalSize: Int64
-    }
 
-    private nonisolated func getDiskStorageInfo() -> StorageInfo {
-        let fileManager = FileManager.default
-        let homeURL = fileManager.homeDirectoryForCurrentUser
+        private static let colors: [String: NSColor] = [
+            "Documents": .systemRed, "Applications": .systemOrange, "Developer": .systemYellow,
+            "System Data": .systemGray, "macOS": .darkGray
+        ]
 
-        // Get volume stats
-        do {
-            let values = try homeURL.resourceValues(forKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey])
-            let volumeName = values.volumeName ?? "Macintosh HD"
-            let totalCapacity = Int64(values.volumeTotalCapacity ?? 0)
-            let availableCapacity = Int64(values.volumeAvailableCapacity ?? 0)
-            let usedCapacity = totalCapacity - availableCapacity
+        private static let byteFormatter: ByteCountFormatter = {
+            let formatter = ByteCountFormatter()
+            formatter.countStyle = .file
+            formatter.allowedUnits = [.useGB, .useTB]
+            return formatter
+        }()
 
-            // Estimate categories (simplified - a real implementation would scan directories)
-            let categories = estimateStorageCategories(totalUsed: usedCapacity)
-
-            let usageText = "\(formatBytes(usedCapacity)) of \(formatBytes(totalCapacity)) used"
-            let freeSpaceText = formatBytes(availableCapacity)
-
-            return StorageInfo(
-                volumeName: volumeName,
-                usageText: usageText,
-                freeSpaceText: freeSpaceText,
-                categories: categories,
-                totalSize: totalCapacity
-            )
-        } catch {
-            // Fallback
-            return StorageInfo(
-                volumeName: "Macintosh HD",
-                usageText: "Unable to read disk info",
-                freeSpaceText: "—",
-                categories: [],
-                totalSize: 0
-            )
-        }
-    }
-
-    private nonisolated func estimateStorageCategories(totalUsed: Int64) -> [StorageCategory] {
-        // Calculate actual sizes for major directories
-        let fileManager = FileManager.default
-        let homeURL = fileManager.homeDirectoryForCurrentUser
-
-        var categories: [StorageCategory] = []
-
-        // Documents
-        let documentsSize = calculateDirectorySize(homeURL.appendingPathComponent("Documents"))
-        categories.append(StorageCategory(name: "Documents", size: documentsSize, color: NSColor.systemRed))
-
-        // Applications (both /Applications and ~/Applications)
-        let appsSize = calculateDirectorySize(URL(fileURLWithPath: "/Applications")) +
-                      calculateDirectorySize(homeURL.appendingPathComponent("Applications"))
-        categories.append(StorageCategory(name: "Applications", size: appsSize, color: NSColor.systemOrange))
-
-        // Developer (common dev folders)
-        let devSize = calculateDirectorySize(homeURL.appendingPathComponent("Developer")) +
-                     calculateDirectorySize(homeURL.appendingPathComponent("Library/Developer")) +
-                     calculateDirectorySize(homeURL.appendingPathComponent(".npm")) +
-                     calculateDirectorySize(homeURL.appendingPathComponent(".cargo"))
-        categories.append(StorageCategory(name: "Developer", size: devSize, color: NSColor.systemYellow))
-
-        // System Data (Library, caches, etc)
-        let librarySize = calculateDirectorySize(homeURL.appendingPathComponent("Library"))
-        categories.append(StorageCategory(name: "System Data", size: librarySize, color: NSColor.systemGray))
-
-        // macOS System
-        let systemSize = calculateDirectorySize(URL(fileURLWithPath: AppConfig.Paths.system)) +
-                        calculateDirectorySize(URL(fileURLWithPath: AppConfig.Paths.library))
-        categories.append(StorageCategory(name: "macOS", size: systemSize, color: NSColor.darkGray))
-
-        // Filter out zero-size categories
-        return categories.filter { $0.size > 0 }
-    }
-
-    private nonisolated func calculateDirectorySize(_ url: URL) -> Int64 {
-        let fileManager = FileManager.default
-        var totalSize: Int64 = 0
-
-        // Check if we can read the directory
-        guard fileManager.isReadableFile(atPath: url.path) else {
-            return 0
+        static func formatBytes(_ bytes: Int64) -> String {
+            byteFormatter.string(fromByteCount: bytes)
         }
 
-        // Use a simple directory enumerator with shallow traversal
-        guard let enumerator = fileManager.enumerator(
-            at: url,
-            includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey, .totalFileSizeKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]
-        ) else {
-            return 0
-        }
-
-        var itemCount = 0
-        let maxItems = 10000 // Limit to prevent UI freeze
-
-        for case let fileURL as URL in enumerator {
-            itemCount += 1
-            if itemCount > maxItems {
-                break // Stop scanning if taking too long
-            }
-
-            do {
-                let resourceValues = try fileURL.resourceValues(forKeys: [.fileSizeKey, .totalFileSizeKey, .isDirectoryKey])
-
-                // Use totalFileSize for directories (includes contents), fileSize for files
-                if let isDirectory = resourceValues.isDirectory, isDirectory {
-                    if let dirSize = resourceValues.totalFileSize {
-                        totalSize += Int64(dirSize)
-                    }
-                } else if let fileSize = resourceValues.fileSize {
-                    totalSize += Int64(fileSize)
-                }
-            } catch {
-                // Skip files we can't read
-                continue
+        init(_ overview: StorageOverviewScanner.Overview) {
+            let used = overview.totalCapacity - overview.availableCapacity
+            volumeName = overview.volumeName
+            usageText = "\(Self.formatBytes(used)) of \(Self.formatBytes(overview.totalCapacity)) used"
+            freeSpaceText = Self.formatBytes(overview.availableCapacity)
+            totalSize = overview.totalCapacity
+            categories = overview.categories.map {
+                StorageCategory(name: $0.name, size: $0.size, isEstimate: $0.isEstimate, color: Self.colors[$0.name] ?? .systemBlue)
             }
         }
-
-        return totalSize
-    }
-
-    // Formatters are thread-safe for formatting; formatBytes is nonisolated.
-    nonisolated(unsafe) private static let byteFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.allowedUnits = [.useGB, .useTB]
-        formatter.includesUnit = true
-        formatter.includesCount = true
-        return formatter
-    }()
-
-    private nonisolated func formatBytes(_ bytes: Int64) -> String {
-        return Self.byteFormatter.string(fromByteCount: bytes)
     }
 
     // MARK: - UI Components
@@ -388,7 +353,8 @@ class StorageOverviewWidgetView: StartWidgetView {
         stack.alignment = .centerY
 
         for category in categories {
-            let item = createLegendItem(name: category.name, color: category.color)
+            let item = createLegendItem(name: category.caption, color: category.color)
+            item.toolTip = category.toolTip
             stack.addArrangedSubview(item)
         }
 

@@ -93,28 +93,21 @@ class StorageItem {
         updateSizeFromChild(child)
     }
 
-    /// Updates parent totals for items not retained in the children array (e.g. below size threshold).
-    func addUnretainedChild(size: Int64, isDirectory: Bool, fileCount: Int = 1, folderCount: Int = 0) {
+    /// Bytes counted in `totalSize` whose items were not kept in `children`, by category,
+    /// so the category breakdown still adds up to the total.
+    private var unretainedSizes: [StorageCategory: Int64] = [:]
+
+    /// Counts a child in the totals without keeping it in the tree (e.g. below the size threshold).
+    func addUnretainedChild(_ child: StorageItem) {
+        unretainedSizes.merge(child.categoryBreakdown(), uniquingKeysWith: +)
+        addToTotals(size: child.totalSize, fileCount: child.fileCount, folderCount: (child.isDirectory ? 1 : 0) + child.folderCount)
+    }
+
+    private func addToTotals(size: Int64, fileCount: Int, folderCount: Int) {
         totalSize += size
         self.fileCount += fileCount
-        self.folderCount += (isDirectory ? 1 : 0) + folderCount
-        parent?.addUnretainedChild(size: size, isDirectory: isDirectory, fileCount: fileCount, folderCount: folderCount)
-    }
-
-    /// Removes a child and adjusts totals up the tree.
-    func removeChild(_ child: StorageItem) {
-        if let idx = children.firstIndex(where: { $0.url == child.url }) {
-            children.remove(at: idx)
-            subtractSize(child.totalSize, fileCount: child.fileCount, folderCount: (child.isDirectory ? 1 : 0) + child.folderCount)
-            recalculatePercentages()
-        }
-    }
-
-    private func subtractSize(_ size: Int64, fileCount: Int, folderCount: Int) {
-        totalSize = max(0, totalSize - size)
-        self.fileCount = max(0, self.fileCount - fileCount)
-        self.folderCount = max(0, self.folderCount - folderCount)
-        parent?.subtractSize(size, fileCount: fileCount, folderCount: folderCount)
+        self.folderCount += folderCount
+        parent?.addToTotals(size: size, fileCount: fileCount, folderCount: folderCount)
     }
 
     /// Updates this item's total size based on a child's size
@@ -150,11 +143,6 @@ class StorageItem {
         }
     }
 
-    /// Returns the top N largest children
-    func largestChildren(limit: Int) -> [StorageItem] {
-        return Array(children.sorted { $0.totalSize > $1.totalSize }.prefix(limit))
-    }
-
     /// Formatted size string
     var formattedSize: String {
         return ByteCountFormatter.string(fromByteCount: totalSize, countStyle: .file)
@@ -165,55 +153,17 @@ class StorageItem {
         return String(format: "%.1f%%", percentage)
     }
 
-    /// Relative path from a given root
-    func relativePath(from root: URL) -> String {
-        guard url.path.hasPrefix(root.path) else { return url.path }
-        let rootPath = root.path
-        let fullPath = url.path
-
-        if fullPath == rootPath {
-            return "/"
-        }
-
-        let relativePath = String(fullPath.dropFirst(rootPath.count))
-        return relativePath.hasPrefix("/") ? String(relativePath.dropFirst()) : relativePath
-    }
-
-    /// Returns all descendants flattened into an array
-    func flattenedDescendants() -> [StorageItem] {
-        var result: [StorageItem] = []
-        for child in children {
-            result.append(child)
-            result.append(contentsOf: child.flattenedDescendants())
-        }
-        return result
-    }
-
-    /// Searches for items matching a predicate
-    func search(matching predicate: (StorageItem) -> Bool) -> [StorageItem] {
-        var results: [StorageItem] = []
-
-        if predicate(self) {
-            results.append(self)
-        }
-
-        for child in children {
-            results.append(contentsOf: child.search(matching: predicate))
-        }
-
-        return results
-    }
-
     /// Returns items by category breakdown
     func categoryBreakdown() -> [StorageCategory: Int64] {
         var breakdown: [StorageCategory: Int64] = [:]
 
         func traverse(_ item: StorageItem) {
-            if !item.isDirectory || item.children.isEmpty {
+            if !item.isDirectory || (item.children.isEmpty && item.unretainedSizes.isEmpty) {
                 // Leaf node - count its size toward its category
                 breakdown[item.category, default: 0] += item.totalSize
             } else {
-                // Directory - traverse children
+                // Directory - its small files, then the retained children
+                breakdown.merge(item.unretainedSizes, uniquingKeysWith: +)
                 for child in item.children {
                     traverse(child)
                 }
@@ -222,21 +172,6 @@ class StorageItem {
 
         traverse(self)
         return breakdown
-    }
-
-    /// Checks if this item is a cache/temporary file
-    var isCacheOrTemp: Bool {
-        return category == .cache ||
-               url.path.contains("/Caches/") ||
-               url.path.contains("/tmp/") ||
-               url.path.contains("/.Trash/")
-    }
-
-    /// Checks if file hasn't been modified in over a year
-    var isOld: Bool {
-        guard let modDate = modificationDate else { return false }
-        let oneYearAgo = Calendar.current.date(byAdding: .year, value: -1, to: Date()) ?? Date()
-        return modDate < oneYearAgo
     }
 
     /// Debug description
