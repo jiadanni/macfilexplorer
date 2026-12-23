@@ -1,9 +1,8 @@
 import Foundation
 import Cocoa
 
-/// Unified file operation service providing single-engine copy, move, trash, duplicate,
-/// and rename operations with comprehensive conflict resolution, verification,
-/// error collection, and UndoManager support.
+/// Single-step file operations (create, rename, trash), undo, and the naming and volume
+/// helpers shared with `FileOperation`, which performs every copy, move and duplicate.
 public enum FileOperationService {
 
     public struct OperationResult: Sendable {
@@ -12,14 +11,15 @@ public enum FileOperationService {
         public let destinationURLs: [URL]
         public let failures: [String]
         public let undoRecord: UndoRecord?
+        public var bytesCopied: Int64 = 0
 
-        public init(succeeded: Bool, processedURLs: [URL], destinationURLs: [URL], failures: [String], undoRecord: UndoRecord?) {
-            self.succeeded = succeeded
-            self.processedURLs = processedURLs
-            self.destinationURLs = destinationURLs
-            self.failures = failures
-            self.undoRecord = undoRecord
-        }
+        static let empty = OperationResult(succeeded: true, processedURLs: [], destinationURLs: [], failures: [], undoRecord: nil)
+    }
+
+    /// The result of undoing a record: what would redo it, and what could not be reverted.
+    public struct UndoOutcome: Sendable {
+        public let inverse: UndoRecord?
+        public let failures: [String]
     }
 
     public enum UndoRecord: Sendable {
@@ -30,199 +30,51 @@ public enum FileOperationService {
         case create(createdURL: URL)
     }
 
-    public struct CopyMoveOptions: Sendable {
-        public var autoRenameOnConflict: Bool
-        public var allowClone: Bool
-        public var maxAutoRenameAttempts: Int
-
-        public init(autoRenameOnConflict: Bool = false, allowClone: Bool = true, maxAutoRenameAttempts: Int = 100) {
-            self.autoRenameOnConflict = autoRenameOnConflict
-            self.allowClone = allowClone
-            self.maxAutoRenameAttempts = maxAutoRenameAttempts
-        }
-    }
-
-    public typealias ProgressHandler = @Sendable (_ currentFile: String, _ itemsDone: Int, _ totalItems: Int, _ bytesDone: Int64, _ totalBytes: Int64) -> Void
-
     // MARK: - Same Volume Check
 
     public static func isSameVolume(_ url1: URL, _ url2: URL) -> Bool {
-        let a = try? url1.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier
-        let b = try? url2.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier
-        guard let a = a ?? nil, let b = b ?? nil else { return true }
+        volumesMatch(url1, url2) ?? true
+    }
+
+    /// `nil` when either volume cannot be determined.
+    static func volumesMatch(_ url1: URL, _ url2: URL) -> Bool? {
+        guard let a = (try? url1.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier,
+              let b = (try? url2.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier else { return nil }
         return a.isEqual(b)
     }
 
-    // MARK: - Copy
+    // MARK: - Naming
 
-    public static func copy(
-        items: [URL],
-        to destination: URL,
-        options: CopyMoveOptions = CopyMoveOptions(),
-        progress: ProgressHandler? = nil,
-        isCancelled: (@Sendable () -> Bool)? = nil
-    ) async -> OperationResult {
-        let fileManager = FileManager.default
-        var failures: [String] = []
-        var processed: [URL] = []
-        var createdURLs: [URL] = []
-        var bytesProcessed: Int64 = 0
+    enum ConflictNaming {
+        case numbered, duplicate, restored
 
-        // Calculate total size if progress handler is provided
-        var totalBytes: Int64 = 0
-        if progress != nil {
-            for item in items {
-                if let attrs = try? fileManager.attributesOfItem(atPath: item.path) {
-                    let size = (attrs[.size] as? Int64) ?? 0
-                    totalBytes += size
-                }
+        func name(base: String, attempt: Int) -> String {
+            switch self {
+            case .numbered: return "\(base) (\(attempt))"
+            case .duplicate: return attempt == 1 ? "\(base) copy" : "\(base) copy \(attempt)"
+            case .restored: return "\(base) (Restored \(attempt))"
             }
         }
-
-        for (index, sourceURL) in items.enumerated() {
-            if isCancelled?() == true { break }
-
-            let fileName = sourceURL.lastPathComponent
-            var targetURL = destination.appendingPathComponent(fileName)
-
-            // Conflict handling
-            if fileManager.fileExists(atPath: targetURL.path) {
-                if options.autoRenameOnConflict {
-                    let nameWithoutExt = (fileName as NSString).deletingPathExtension
-                    let ext = (fileName as NSString).pathExtension
-                    var attempt = 1
-                    var foundName = false
-                    while attempt <= options.maxAutoRenameAttempts {
-                        let candidateName = ext.isEmpty ? "\(nameWithoutExt) (\(attempt))" : "\(nameWithoutExt) (\(attempt)).\(ext)"
-                        let candidateURL = destination.appendingPathComponent(candidateName)
-                        if !fileManager.fileExists(atPath: candidateURL.path) {
-                            targetURL = candidateURL
-                            foundName = true
-                            break
-                        }
-                        attempt += 1
-                    }
-                    if !foundName {
-                        failures.append("'\(fileName)': Conflict could not be resolved after \(options.maxAutoRenameAttempts) rename attempts.")
-                        continue
-                    }
-                } else {
-                    failures.append("'\(fileName)': An item with the same name already exists in '\(destination.lastPathComponent)'.")
-                    continue
-                }
-            }
-
-            var copied = false
-
-            // Try APFS clone first if on same volume
-            if options.allowClone && isSameVolume(sourceURL, destination) {
-                let cloneStatus = clonefile(sourceURL.path, targetURL.path, 0)
-                if cloneStatus == 0 {
-                    copied = true
-                }
-            }
-
-            if !copied {
-                do {
-                    try fileManager.copyItem(at: sourceURL, to: targetURL)
-                    copied = true
-                } catch {
-                    failures.append("'\(fileName)': \(error.localizedDescription)")
-                }
-            }
-
-            if copied {
-                processed.append(sourceURL)
-                createdURLs.append(targetURL)
-                let itemSize: Int64 = (try? fileManager.attributesOfItem(atPath: targetURL.path)[.size] as? Int64) ?? 0
-                bytesProcessed += itemSize
-            }
-
-            progress?(fileName, index + 1, items.count, bytesProcessed, totalBytes)
-        }
-
-        let undo: UndoRecord? = createdURLs.isEmpty ? nil : .copy(createdURLs: createdURLs)
-        return OperationResult(
-            succeeded: failures.isEmpty,
-            processedURLs: processed,
-            destinationURLs: createdURLs,
-            failures: failures,
-            undoRecord: undo
-        )
     }
 
-    // MARK: - Move
-
-    public static func move(
-        items: [URL],
-        to destination: URL,
-        options: CopyMoveOptions = CopyMoveOptions(),
-        progress: ProgressHandler? = nil,
-        isCancelled: (@Sendable () -> Bool)? = nil
-    ) async -> OperationResult {
-        let fileManager = FileManager.default
-        var failures: [String] = []
-        var processed: [URL] = []
-        var movedPairs: [(from: URL, to: URL)] = []
-
-        for (index, sourceURL) in items.enumerated() {
-            if isCancelled?() == true { break }
-
-            let fileName = sourceURL.lastPathComponent
-
-            // Moving into the directory where it already lives is a no-op
-            if sourceURL.deletingLastPathComponent().standardizedFileURL == destination.standardizedFileURL {
-                continue
-            }
-
-            var targetURL = destination.appendingPathComponent(fileName)
-
-            // Conflict handling
-            if fileManager.fileExists(atPath: targetURL.path) {
-                if options.autoRenameOnConflict {
-                    let nameWithoutExt = (fileName as NSString).deletingPathExtension
-                    let ext = (fileName as NSString).pathExtension
-                    var attempt = 1
-                    var foundName = false
-                    while attempt <= options.maxAutoRenameAttempts {
-                        let candidateName = ext.isEmpty ? "\(nameWithoutExt) (\(attempt))" : "\(nameWithoutExt) (\(attempt)).\(ext)"
-                        let candidateURL = destination.appendingPathComponent(candidateName)
-                        if !fileManager.fileExists(atPath: candidateURL.path) {
-                            targetURL = candidateURL
-                            foundName = true
-                            break
-                        }
-                        attempt += 1
-                    }
-                    if !foundName {
-                        failures.append("'\(fileName)': Conflict could not be resolved after \(options.maxAutoRenameAttempts) attempts.")
-                        continue
-                    }
-                } else {
-                    failures.append("'\(fileName)': An item with the same name already exists in '\(destination.lastPathComponent)'.")
-                    continue
-                }
-            }
-
-            do {
-                try fileManager.moveItem(at: sourceURL, to: targetURL)
-                processed.append(sourceURL)
-                movedPairs.append((from: sourceURL, to: targetURL))
-            } catch {
-                failures.append("'\(fileName)': \(error.localizedDescription)")
-            }
-
-            progress?(fileName, index + 1, items.count, 0, 0)
+    /// The first free name for `url`, counting broken symlinks as taken.
+    static func availableURL(for url: URL, naming: ConflictNaming, alwaysRename: Bool = false, maxAttempts: Int = 10_000) throws -> URL {
+        if !alwaysRename, FileOperation.sourceKind(at: url) == .missing { return url }
+        let name = url.lastPathComponent as NSString
+        let ext = name.pathExtension
+        for attempt in 1...max(1, maxAttempts) {
+            let base = naming.name(base: name.deletingPathExtension, attempt: attempt)
+            let candidate = url.deletingLastPathComponent().appendingPathComponent(ext.isEmpty ? base : "\(base).\(ext)")
+            if FileOperation.sourceKind(at: candidate) == .missing { return candidate }
         }
+        throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteFileExistsError,
+                      userInfo: [NSLocalizedDescriptionKey: "No free name was found after \(maxAttempts) attempts."])
+    }
 
-        let undo: UndoRecord? = movedPairs.isEmpty ? nil : .move(pairs: movedPairs)
-        return OperationResult(
-            succeeded: failures.isEmpty,
-            processedURLs: processed,
-            destinationURLs: movedPairs.map { $0.to },
-            failures: failures,
-            undoRecord: undo
-        )
+    /// Joins failures for display, keeping an alert readable when many items fail.
+    static func summary(of failures: [String], limit: Int = 8) -> String {
+        failures.prefix(limit).joined(separator: "\n")
+            + (failures.count > limit ? "\n… and \(failures.count - limit) more." : "")
     }
 
     // MARK: - Create Folder & File
@@ -291,32 +143,6 @@ public enum FileOperationService {
         )
     }
 
-    // MARK: - Duplicate
-
-    public static func duplicate(url: URL) throws -> (newURL: URL, undoRecord: UndoRecord) {
-        let fileManager = FileManager.default
-        let parentURL = url.deletingLastPathComponent()
-        let originalName = url.lastPathComponent
-        let ext = (originalName as NSString).pathExtension
-        let nameWithoutExt = (originalName as NSString).deletingPathExtension
-
-        var counter = 1
-        var newURL: URL
-        repeat {
-            let newName = "\(nameWithoutExt) copy\(counter > 1 ? " \(counter)" : "")\(!ext.isEmpty ? ".\(ext)" : "")"
-            newURL = parentURL.appendingPathComponent(newName)
-            counter += 1
-        } while fileManager.fileExists(atPath: newURL.path)
-
-        // Try clonefile first for instantaneous APFS duplicate
-        let cloneResult = clonefile(url.path, newURL.path, 0)
-        if cloneResult != 0 {
-            try fileManager.copyItem(at: url, to: newURL)
-        }
-
-        return (newURL, .copy(createdURLs: [newURL]))
-    }
-
     // MARK: - Rename
 
     public static func rename(item: URL, to newName: String) throws -> (newURL: URL, undoRecord: UndoRecord) {
@@ -345,72 +171,76 @@ public enum FileOperationService {
 
     // MARK: - Undo Execution
 
+    /// Reverts `record` as far as possible. Items are independent, so one that cannot be
+    /// reverted is reported and the inverse covers exactly the items that were.
     @discardableResult
-    public static func undo(_ record: UndoRecord) -> Result<UndoRecord, Error> {
+    public static func undo(_ record: UndoRecord) -> UndoOutcome {
         let fileManager = FileManager.default
-        do {
-            switch record {
-            case .copy(let createdURLs):
-                var trashedRestorations: [(trashedURL: URL, originalURL: URL)] = []
-                for url in createdURLs {
-                    guard fileManager.fileExists(atPath: url.path) else { continue }
-                    var resultingURL: NSURL?
-                    try fileManager.trashItem(at: url, resultingItemURL: &resultingURL)
-                    if let trashed = resultingURL as URL? {
-                        trashedRestorations.append((trashedURL: trashed, originalURL: url))
-                    }
-                }
-                return .success(.trash(restorations: trashedRestorations))
+        var failures: [String] = []
 
-            case .create(let createdURL):
-                if fileManager.fileExists(atPath: createdURL.path) {
-                    var resultingURL: NSURL?
-                    try fileManager.trashItem(at: createdURL, resultingItemURL: &resultingURL)
-                    if let trashed = resultingURL as URL? {
-                        return .success(.trash(restorations: [(trashedURL: trashed, originalURL: createdURL)]))
-                    }
+        func attempt(_ url: URL, _ work: () throws -> Void) {
+            do {
+                guard FileOperation.sourceKind(at: url) != .missing else {
+                    throw NSError(domain: NSCocoaErrorDomain, code: NSFileNoSuchFileError,
+                                  userInfo: [NSLocalizedDescriptionKey: "The item is no longer there."])
                 }
-                return .success(.copy(createdURLs: [createdURL]))
-
-            case .move(let pairs):
-                var reversePairs: [(from: URL, to: URL)] = []
-                for pair in pairs {
-                    guard fileManager.fileExists(atPath: pair.to.path) else { continue }
-                    try fileManager.moveItem(at: pair.to, to: pair.from)
-                    reversePairs.append((from: pair.to, to: pair.from))
-                }
-                return .success(.move(pairs: reversePairs))
-
-            case .trash(let restorations):
-                var reTrashedRestorations: [(trashedURL: URL, originalURL: URL)] = []
-                for restoration in restorations {
-                    guard fileManager.fileExists(atPath: restoration.trashedURL.path) else { continue }
-                    var targetURL = restoration.originalURL
-                    if fileManager.fileExists(atPath: targetURL.path) {
-                        let parent = targetURL.deletingLastPathComponent()
-                        let nameWithoutExt = (targetURL.lastPathComponent as NSString).deletingPathExtension
-                        let ext = (targetURL.lastPathComponent as NSString).pathExtension
-                        var counter = 1
-                        repeat {
-                            let newName = ext.isEmpty ? "\(nameWithoutExt) (Restored \(counter))" : "\(nameWithoutExt) (Restored \(counter)).\(ext)"
-                            targetURL = parent.appendingPathComponent(newName)
-                            counter += 1
-                        } while fileManager.fileExists(atPath: targetURL.path)
-                    }
-                    try fileManager.moveItem(at: restoration.trashedURL, to: targetURL)
-                    reTrashedRestorations.append((trashedURL: targetURL, originalURL: restoration.originalURL))
-                }
-                return .success(.trash(restorations: reTrashedRestorations))
-
-            case .rename(let from, let to):
-                if fileManager.fileExists(atPath: from.path) {
-                    try fileManager.moveItem(at: from, to: to)
-                    return .success(.rename(from: to, to: from))
-                }
-                return .success(.rename(from: to, to: from))
+                try work()
+            } catch {
+                logError("Undo failed", detail: "\(url.path): \(error)", to: .fileOperations)
+                failures.append("'\(url.lastPathComponent)': \(error.localizedDescription)")
             }
-        } catch {
-            return .failure(error)
         }
+
+        func trash(_ urls: [URL]) -> UndoRecord? {
+            var restorations: [(trashedURL: URL, originalURL: URL)] = []
+            for url in urls {
+                attempt(url) {
+                    var trashed: NSURL?
+                    try fileManager.trashItem(at: url, resultingItemURL: &trashed)
+                    if let trashed = trashed as URL? { restorations.append((trashedURL: trashed, originalURL: url)) }
+                }
+            }
+            return restorations.isEmpty ? nil : .trash(restorations: restorations)
+        }
+
+        let inverse: UndoRecord?
+        switch record {
+        case .copy(let createdURLs):
+            inverse = trash(createdURLs)
+
+        case .create(let createdURL):
+            inverse = trash([createdURL])
+
+        case .move(let pairs):
+            var reversed: [(from: URL, to: URL)] = []
+            for pair in pairs {
+                attempt(pair.to) {
+                    try fileManager.moveItem(at: pair.to, to: pair.from)
+                    reversed.append((from: pair.to, to: pair.from))
+                }
+            }
+            inverse = reversed.isEmpty ? nil : .move(pairs: reversed)
+
+        case .trash(let restorations):
+            var restored: [URL] = []
+            for restoration in restorations {
+                attempt(restoration.trashedURL) {
+                    let target = try availableURL(for: restoration.originalURL, naming: .restored)
+                    try fileManager.moveItem(at: restoration.trashedURL, to: target)
+                    restored.append(target)
+                }
+            }
+            // Redoing a restore means putting the items back in the Trash.
+            inverse = restored.isEmpty ? nil : .copy(createdURLs: restored)
+
+        case .rename(let from, let to):
+            var renamed = false
+            attempt(from) {
+                try fileManager.moveItem(at: from, to: to)
+                renamed = true
+            }
+            inverse = renamed ? .rename(from: to, to: from) : nil
+        }
+        return UndoOutcome(inverse: inverse, failures: failures)
     }
 }

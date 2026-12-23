@@ -108,7 +108,7 @@ final class FileOperationsManager {
 
         // Capture file identities now, at selection time, so the check at execution time
         // spans any confirmation dialog rather than a few instructions.
-        let expectedIDs = items.map { FileSystemHelpers.fileID(for: $0) }
+        let expectedIDs = items.map { FileOperation.itemID(at: $0) }
 
         if operation != .delete, let resolvedDestination = destination {
             guard isValidDestination(resolvedDestination, for: items) else {
@@ -147,155 +147,145 @@ final class FileOperationsManager {
                     
                     if response == .alertFirstButtonReturn {
                         // Proceed with delete
-                        // Note: Auto-rename is irrelevant for delete (uses Trash)
-                        self.execute(ExecutionRequest(operation: operation, items: items, destination: destination, sourcePane: sourcePane, autoRename: false, expectedIDs: expectedIDs))
+                        self.execute(ExecutionRequest(operation: operation, items: items, destination: destination ?? currentDirectory, sourcePane: sourcePane, expectedIDs: expectedIDs))
                     }
                 }
             } else {
-                let opType: FileCopyMoveDialog.OperationType = (operation == .copy) ? .copy : .move
-                let confirmationDialog = FileCopyMoveDialog(operationType: opType, sourceFiles: items, destination: destination ?? currentDirectory)
-                
-                let dialogID = ObjectIdentifier(confirmationDialog)
-                activeDialogs[dialogID] = confirmationDialog
-                confirmationDialog.onClose = { [weak self] in
-                    self?.activeDialogs[dialogID] = nil
-                }
-
-                confirmationDialog.onCompletion = { [weak self] in
-                    guard let self else { return }
-                    if let undo = confirmationDialog.operation?.lastUndoRecord, let undoManager = self.delegate?.window?.undoManager {
-                        undoManager.registerUndo(withTarget: undoManager) { _ in
-                            FileOperationService.undo(undo)
-                        }
-                        undoManager.setActionName(opType == .copy ? "Copy" : "Move")
-                    }
-                    self.delegate?.fileOperationsManagerDidRequestRefresh(self)
-                    if operation == .move, let sourcePane {
-                        self.delegate?.fileOperationsManagerDidRequestRefreshSource(self, sourcePane: sourcePane)
-                    }
-                }
-                
-                if let hostWindow = delegate?.window, let sheet = confirmationDialog.window {
-                    hostWindow.beginSheet(sheet, completionHandler: nil)
-                } else {
-                    // Fallback if no window available (shouldn't happen in normal flow)
-                    confirmationDialog.showWindow(nil)
-                }
+                showTransferDialog(for: makeTransfer(operation, items: items, destination: destination ?? currentDirectory, expectedIDs: expectedIDs),
+                                   operation: operation, sourcePane: sourcePane)
             }
         } else {
-            // Execute immediately without confirmation
-            // NOTE: Auto-rename defaults to setting if skipping dialog
-            let autoRename = settings.autoRenameOnConflict
-            execute(ExecutionRequest(operation: operation, items: items, destination: destination, sourcePane: sourcePane, autoRename: autoRename, expectedIDs: expectedIDs))
+            execute(ExecutionRequest(operation: operation, items: items, destination: destination ?? currentDirectory, sourcePane: sourcePane, expectedIDs: expectedIDs))
+        }
+    }
+
+    /// Copies each item next to itself.
+    func duplicate(_ items: [URL]) {
+        guard !items.isEmpty else { return }
+        runWithProgress(FileOperation(duplicating: items), actionName: L10n.text("Duplicate"), metric: "duplicate", sourcePane: nil)
+    }
+
+    private func makeTransfer(_ operation: FileOperationType, items: [URL], destination: URL, expectedIDs: [FileID?]) -> FileOperation {
+        FileOperation(type: operation == .move ? .move : .copy,
+                      sourceFiles: items,
+                      destination: destination,
+                      conflictPolicy: settings.autoRenameOnConflict ? .rename(maxAttempts: AppConfig.Limits.maxAutoRenameAttempts) : .fail,
+                      expectedIDs: expectedIDs)
+    }
+
+    private func showTransferDialog(for transfer: FileOperation, operation: FileOperationType, sourcePane: FileBrowserViewController?) {
+        let startTime = Date()
+        let dialog = FileCopyMoveDialog(operation: transfer)
+        let dialogID = ObjectIdentifier(dialog)
+        activeDialogs[dialogID] = dialog
+        dialog.onClose = { [weak self] in
+            self?.activeDialogs[dialogID] = nil
+        }
+        dialog.onCompletion = { [weak self] result in
+            // The dialog has already shown any failures.
+            self?.finish(result, actionName: Self.actionName(for: operation), metric: operation.rawValue, startTime: startTime,
+                         sourcePane: operation == .move ? sourcePane : nil, presentsFailures: false)
+        }
+
+        if let hostWindow = delegate?.window, let sheet = dialog.window {
+            hostWindow.beginSheet(sheet, completionHandler: nil)
+        } else {
+            // Fallback if no window available (shouldn't happen in normal flow)
+            dialog.showWindow(nil)
         }
     }
 
     private struct ExecutionRequest {
         let operation: FileOperationType
         let items: [URL]
-        let destination: URL?
+        let destination: URL
         let sourcePane: FileBrowserViewController?
-        let autoRename: Bool
         let expectedIDs: [FileID?]
     }
 
     private func execute(_ request: ExecutionRequest) {
-        let operation = request.operation
+        guard request.operation == .delete else {
+            runWithProgress(makeTransfer(request.operation, items: request.items, destination: request.destination, expectedIDs: request.expectedIDs),
+                            actionName: Self.actionName(for: request.operation), metric: request.operation.rawValue,
+                            sourcePane: request.operation == .move ? request.sourcePane : nil)
+            return
+        }
+        let startTime = Date()
         let items = request.items
-        let destination = request.destination
-        let sourcePane = request.sourcePane
-        let autoRename = request.autoRename
         let expectedIDs = request.expectedIDs
-        let showProgress = settings.showOperationProgress
-        let progressVC = showProgress ? ProgressViewController() : nil
-        
-        if let progressVC = progressVC {
+        let work = Task.detached(priority: .userInitiated) { () -> FileOperationService.OperationResult in
+            // Never trash something that replaced the item the user selected.
+            var unchanged: [URL] = []
+            var failures: [String] = []
+            for (url, expected) in zip(items, expectedIDs) {
+                if let expected, FileOperation.itemID(at: url) != expected {
+                    failures.append("'\(url.lastPathComponent)': changed after it was selected, so it was not deleted.")
+                } else {
+                    unchanged.append(url)
+                }
+            }
+            let result = FileOperationService.moveToTrash(items: unchanged)
+            return FileOperationService.OperationResult(
+                succeeded: result.succeeded && failures.isEmpty,
+                processedURLs: result.processedURLs,
+                destinationURLs: result.destinationURLs,
+                failures: failures + result.failures,
+                undoRecord: result.undoRecord
+            )
+        }
+        let token = ActiveFileOperations.shared.begin(.init(cancel: {}, waitUntilFinished: { _ = await work.value }))
+        Task { @MainActor in
+            let result = await work.value
+            ActiveFileOperations.shared.end(token)
+            self.finish(result, actionName: Self.actionName(for: .delete), metric: FileOperationType.delete.rawValue, startTime: startTime, sourcePane: nil)
+        }
+    }
+
+    private func runWithProgress(_ transfer: FileOperation, actionName: String, metric: String, sourcePane: FileBrowserViewController?) {
+        let startTime = Date()
+        let progressVC = settings.showOperationProgress ? ProgressViewController() : nil
+        if let progressVC {
+            progressVC.onCancel = { [weak transfer] in transfer?.cancel() }
+            transfer.delegate = progressVC
             delegate?.fileOperationsManager(self, didRequestPresentSheet: progressVC)
         }
-        
-        Task.detached(priority: .userInitiated) { [weak self] in
+        Task { @MainActor in
+            let result = await transfer.run()
+            if progressVC?.presentingViewController != nil { progressVC?.dismiss(nil) }
+            self.finish(result, actionName: actionName, metric: metric, startTime: startTime, sourcePane: sourcePane)
+        }
+    }
+
+    private static func actionName(for operation: FileOperationType) -> String {
+        switch operation {
+        case .copy: return L10n.text("Copy")
+        case .move: return L10n.text("Move")
+        case .delete: return L10n.text("Move to Trash")
+        }
+    }
+
+    /// Reports, registers undo and refreshes. Every operation ends here.
+    private func finish(_ result: FileOperationService.OperationResult, actionName: String, metric: String, startTime: Date,
+                        sourcePane: FileBrowserViewController?, presentsFailures: Bool = true) {
+        OperationMetricsManager.append(type: metric, bytes: result.bytesCopied, files: result.processedURLs.count, start: startTime, end: Date())
+        if presentsFailures, !result.failures.isEmpty {
+            delegate?.fileOperationsManager(self, didRequestPresentError: FileOperationService.summary(of: result.failures))
+        }
+        registerUndo(result.undoRecord, actionName: actionName)
+        delegate?.fileOperationsManagerDidRequestRefresh(self)
+        if let sourcePane {
+            delegate?.fileOperationsManagerDidRequestRefreshSource(self, sourcePane: sourcePane)
+        }
+    }
+
+    /// Makes a finished change undoable in the delegate's window.
+    func registerUndo(_ record: FileOperationService.UndoRecord?, actionName: String) {
+        FileUndoCoordinator.register(record, actionName: actionName, undoManager: delegate?.window?.undoManager) { [weak self] failures in
             guard let self else { return }
-            ProcessInfo.processInfo.disableSuddenTermination()
-            defer {
-                ProcessInfo.processInfo.enableSuddenTermination()
+            if !failures.isEmpty {
+                self.delegate?.fileOperationsManager(self, didRequestPresentError: FileOperationService.summary(of: failures))
             }
-            let startTime = Date()
-            let options = FileOperationService.CopyMoveOptions(
-                autoRenameOnConflict: autoRename,
-                allowClone: true,
-                maxAutoRenameAttempts: AppConfig.Limits.maxAutoRenameAttempts
-            )
-
-            let result: FileOperationService.OperationResult
-            switch operation {
-            case .delete:
-                var validItems: [URL] = []
-                for (index, sourceURL) in items.enumerated() {
-                    let sourceFileID = index < expectedIDs.count ? expectedIDs[index] : nil
-                    if let expectedID = sourceFileID, !FileSystemHelpers.validateFileID(expectedID, for: sourceURL) {
-                        await MainActor.run {
-                            self.delegate?.fileOperationsManager(self, didRequestPresentError: "File was modified before deletion: \(sourceURL.lastPathComponent)")
-                        }
-                        continue
-                    }
-                    validItems.append(sourceURL)
-                }
-                result = FileOperationService.moveToTrash(items: validItems)
-
-            case .copy:
-                let dest = destination ?? FileManager.default.temporaryDirectory
-                result = await FileOperationService.copy(
-                    items: items,
-                    to: dest,
-                    options: options,
-                    progress: { currentFile, done, total, _, _ in
-                        Task { @MainActor in
-                            progressVC?.updateProgress(percent: Double(done) / Double(max(1, total)), status: "Processing: \(currentFile)")
-                        }
-                    }
-                )
-
-            case .move:
-                let dest = destination ?? FileManager.default.temporaryDirectory
-                result = await FileOperationService.move(
-                    items: items,
-                    to: dest,
-                    options: options,
-                    progress: { currentFile, done, total, _, _ in
-                        Task { @MainActor in
-                            progressVC?.updateProgress(percent: Double(done) / Double(max(1, total)), status: "Processing: \(currentFile)")
-                        }
-                    }
-                )
-            }
-
-            OperationMetricsManager.append(type: operation.rawValue, bytes: 0, files: result.processedURLs.count, start: startTime, end: Date())
-
-            await MainActor.run {
-                progressVC?.dismiss(nil)
-
-                if !result.failures.isEmpty {
-                    let summary = result.failures.prefix(8).joined(separator: "\n")
-                        + (result.failures.count > 8 ? "\n… and \(result.failures.count - 8) more." : "")
-                    self.delegate?.fileOperationsManager(self, didRequestPresentError: summary)
-                }
-
-                if let undo = result.undoRecord, let undoManager = self.delegate?.window?.undoManager {
-                    undoManager.registerUndo(withTarget: undoManager) { _ in
-                        FileOperationService.undo(undo)
-                    }
-                    switch operation {
-                    case .copy: undoManager.setActionName("Copy")
-                    case .move: undoManager.setActionName("Move")
-                    case .delete: undoManager.setActionName("Move to Trash")
-                    }
-                }
-
-                self.delegate?.fileOperationsManagerDidRequestRefresh(self)
-                if operation == .move, let sourcePane = sourcePane {
-                    self.delegate?.fileOperationsManagerDidRequestRefreshSource(self, sourcePane: sourcePane)
-                }
-            }
+            self.delegate?.fileOperationsManagerDidRequestRefresh(self)
         }
     }
 }
@@ -335,27 +325,15 @@ enum FileDropTransfer {
     static func perform(_ operation: NSDragOperation, urls: [URL], into destination: URL, window: NSWindow?) -> Bool {
         guard !urls.isEmpty else { return false }
         let isCopy = operation == .copy
-        Task.detached(priority: .userInitiated) {
-            let options = FileOperationService.CopyMoveOptions(autoRenameOnConflict: false, allowClone: true)
-            let result: FileOperationService.OperationResult
-            if isCopy {
-                result = await FileOperationService.copy(items: urls, to: destination, options: options)
-            } else {
-                result = await FileOperationService.move(items: urls, to: destination, options: options)
-            }
-
-            await MainActor.run {
-                if !result.failures.isEmpty {
-                    let title = isCopy ? L10n.text("Some items could not be copied") : L10n.text("Some items could not be moved")
-                    ErrorPresenter.present(failures: result.failures, title: title, window: window)
-                }
-
-                if let undo = result.undoRecord, let undoManager = window?.undoManager {
-                    undoManager.registerUndo(withTarget: undoManager) { _ in
-                        FileOperationService.undo(undo)
-                    }
-                    undoManager.setActionName(isCopy ? "Copy" : "Move")
-                }
+        let transfer = FileOperation(type: isCopy ? .copy : .move, sourceFiles: urls, destination: destination,
+                                     expectedIDs: urls.map { FileOperation.itemID(at: $0) })
+        Task { @MainActor in
+            let result = await transfer.run()
+            let title = isCopy ? L10n.text("Some items could not be copied") : L10n.text("Some items could not be moved")
+            ErrorPresenter.present(failures: result.failures, title: title, window: window)
+            FileUndoCoordinator.register(result.undoRecord, actionName: isCopy ? L10n.text("Copy") : L10n.text("Move"),
+                                         undoManager: window?.undoManager) { failures in
+                ErrorPresenter.present(failures: failures, title: L10n.text("Some changes could not be undone"), window: window)
             }
         }
         return true
