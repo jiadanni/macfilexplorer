@@ -26,9 +26,17 @@ class TerminalViewController: NSViewController {
     private var shellTask: Process?
     private var primaryFD: Int32 = -1
     private var secondaryFD: Int32 = -1
-    private var primaryHandle: FileHandle?
-    private var outputTask: Task<Void, Never>?
-    private var outputContinuation: AsyncStream<Data>.Continuation?
+    /// Reads, writes and finally closes `primaryFD`. The controller only uses the raw
+    /// descriptor for terminal ioctls, on the main thread, before calling `close()`.
+    private var ptySession: PTYSession?
+    /// Bytes of a UTF-8 character cut off by a read boundary.
+    private var pendingBytes: [UInt8] = []
+    private var needsScrollToEnd = false
+    private var isDrainingOutput = false
+    private var lastScrollToEnd = ContinuousClock.now
+    private static let floodScrollInterval: Duration = .milliseconds(250)
+    /// Most output handled in one main-thread pass, so events are served during a flood.
+    private static let maxBytesPerPass = 32 * 1024
     /// Per-session secret carried by every OSC 133 marker the shell integration emits.
     /// Output from `cat`, a build log or a remote host cannot know it, so it cannot forge
     /// prompt/idle markers. `nil` accepts the legacy un-nonced form (used by tests and by
@@ -71,7 +79,18 @@ class TerminalViewController: NSViewController {
     /// or a wedged foreground program), so the panel never goes permanently dark.
     private var suppressionTimeoutTask: Task<Void, Never>?
     private let suppressionTimeout: Duration = .seconds(2)
-    private let ptyWriteQueue = DispatchQueue(label: "com.macfileexplorer.terminal.write")
+
+    // SGR state carries over from one chunk of output to the next.
+    private var sgrColor: NSColor = AppDesignSystem.Terminal.foreground
+    private var sgrBold = false
+
+    /// True once an authenticated 133;B marker proves our zsh integration is loaded.
+    private var hasShellIntegration = false
+    /// Input that was sent for completion (text left of the caret), until the reply arrives.
+    private var pendingCompletion: String?
+    var isCompletionPending: Bool { pendingCompletion != nil }
+    /// Output of the completion widget being collected; never shown as is.
+    private var completionCapture: String?
 
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 200))
@@ -167,6 +186,9 @@ class TerminalViewController: NSViewController {
         textView.delegate = self
         textView.setAccessibilityLabel(L10n.text("Terminal input and output"))
         textView.setAccessibilityRole(.textArea)
+        // Lays out only what is visible. Touching `layoutManager` selects TextKit 1, the only
+        // engine that offers this.
+        textView.layoutManager?.allowsNonContiguousLayout = true
         if let container = textView.textContainer {
             container.containerSize = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
             container.widthTracksTextView = true
@@ -306,56 +328,24 @@ class TerminalViewController: NSViewController {
 
     private func startReadingPTY() {
         guard primaryFD >= 0 else { return }
-
-        // Make non-blocking
-        let flags = fcntl(primaryFD, F_GETFL)
-        _ = fcntl(primaryFD, F_SETFL, flags | O_NONBLOCK)
-
-        let handle = FileHandle(fileDescriptor: primaryFD, closeOnDealloc: false)
-        primaryHandle = handle
-
-        let stream = AsyncStream<Data>(bufferingPolicy: .bufferingNewest(500)) { [weak self] continuation in
-            Task { @MainActor [weak self] in
-                self?.outputContinuation = continuation
-            }
-            continuation.onTermination = { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.outputContinuation = nil
-                }
-            }
-            handle.readabilityHandler = { handle in
-                // read(2) instead of availableData: once the shell exits the master
-                // returns EIO, which availableData surfaces as an uncatchable exception.
-                var buffer = [UInt8](repeating: 0, count: 4096)
-                let count = read(handle.fileDescriptor, &buffer, buffer.count)
-                if count > 0 {
-                    continuation.yield(Data(buffer[0..<count]))
-                } else if count == 0 || (errno != EAGAIN && errno != EINTR) {
-                    continuation.finish()
-                    handle.readabilityHandler = nil
-                }
-            }
+        pendingBytes = []
+        ptySession = PTYSession(fileDescriptor: primaryFD) { [weak self] in
+            DispatchQueue.main.async { self?.consumeOutput() }
         }
+    }
 
-        outputTask?.cancel()
-        // Hold self weakly for the lifetime of the loop so the controller can deinit
-        // (and tear the session down) while the shell is still running.
-        outputTask = Task.detached { [weak self] in
-            var pending = [UInt8]()
-            for await data in stream {
-                if Task.isCancelled { break }
-                pending.append(contentsOf: data)
-
-                // Coalesce rapid reads: yield small pause if more data might be immediately available
-                if pending.count < 16384 {
-                    try? await Task.sleep(nanoseconds: 8_000_000) // ~8ms debounce
-                }
-
-                let output = TerminalViewController.takeDecodableUTF8(from: &pending)
-                guard !output.isEmpty else { continue }
-                guard let self else { break }
-                await self.processOutput(output)
-            }
+    /// Processes a bounded amount of buffered output, then yields to the run loop.
+    private func consumeOutput() {
+        guard let ptySession else { return }
+        let (bytes, hasMore) = ptySession.drain(maxBytes: Self.maxBytesPerPass)
+        pendingBytes.append(contentsOf: bytes)
+        let output = Self.takeDecodableUTF8(from: &pendingBytes)
+        // Scrolling lays out everything above, so do it a few times a second, not per pass.
+        isDrainingOutput = hasMore && lastScrollToEnd.duration(to: .now) < Self.floodScrollInterval
+        if !output.isEmpty { processOutput(output) }
+        isDrainingOutput = false
+        if hasMore {
+            DispatchQueue.main.async { [weak self] in self?.consumeOutput() }
         }
     }
 
@@ -390,8 +380,81 @@ class TerminalViewController: NSViewController {
         // finish it with the next read instead of printing or mis-parsing the fragments.
         let split = Self.splitIncompleteEscape(pendingEscape + output)
         pendingEscape = split.pending
-        var text = split.complete
+        var complete = split.complete
+        // Hold back a final CR: if the next read starts with LF they are one line break.
+        // ("\r\n" is a single Character, so it does not match here.)
+        if pendingEscape.isEmpty, complete.last == "\r" {
+            complete.removeLast()
+            pendingEscape = "\r"
+        }
+        for piece in Self.splitAtStateChanges(complete) {
+            processPiece(piece)
+        }
+        if !isDrainingOutput { scrollToEndIfNeeded() }
+    }
+
+    private func scrollToEndIfNeeded() {
+        guard needsScrollToEnd else { return }
+        needsScrollToEnd = false
+        lastScrollToEnd = .now
+        textView.scrollToEndOfDocument(nil)
+        updateScrollVisibility()
+    }
+
+    /// Cuts `text` after every OSC 133 marker and around alternate-screen switches, so each
+    /// takes effect at its own position however much output arrived in one read.
+    nonisolated static func splitAtStateChanges(_ text: String) -> [String] {
+        var pieces: [String] = []
+        var pieceStart = text.startIndex
+        var i = text.startIndex
+        while let escape = text[i...].firstIndex(of: "\u{1B}") {
+            let rest = text[escape...]
+            if rest.hasPrefix("\u{1B}]133;") {
+                var end = text.index(after: escape)
+                while end < text.endIndex, text[end] != "\u{07}", text[end] != "\u{1B}" { end = text.index(after: end) }
+                if end < text.endIndex, text[end] == "\u{1B}" { end = text.index(after: end) } // ST is ESC \
+                if end < text.endIndex { end = text.index(after: end) }
+                pieces.append(String(text[pieceStart..<end]))
+                pieceStart = end
+                i = end
+            } else if let sequence = alternateScreenSequences.first(where: { rest.hasPrefix($0) }) {
+                if escape > pieceStart { pieces.append(String(text[pieceStart..<escape])) }
+                pieceStart = escape
+                i = text.index(escape, offsetBy: sequence.count)
+            } else {
+                i = text.index(after: escape)
+            }
+        }
+        if pieceStart < text.endIndex { pieces.append(String(text[pieceStart...])) }
+        return pieces
+    }
+
+    nonisolated private static let alternateScreenSequences = ["1049", "47", "1047"].flatMap {
+        ["\u{1B}[?\($0)h", "\u{1B}[?\($0)l"]
+    }
+
+    private func processPiece(_ piece: String) {
+        var text = piece
         if text.isEmpty { return }
+
+        // The completion widget redraws the line it was given; collect that instead of
+        // showing it, and act on the reply marker that ends it.
+        if completionCapture != nil {
+            var markers: [SemanticMarker] = []
+            completionCapture? += stripControlSequences(text, markers: &markers)
+            if markers.contains(.promptStart) {
+                // Interrupted (Ctrl-C): there will be no reply, just a new prompt.
+                completionCapture = nil
+                pendingCompletion = nil
+                applySemanticMarkers(markers)
+                return
+            }
+            for case .completionEnd(let line) in markers {
+                finishCompletion(with: line, widgetOutput: completionCapture ?? "")
+                completionCapture = nil
+            }
+            return
+        }
 
         // Drop any programmatic echoes until the sentinel is seen so the UI stays clean
         
@@ -401,9 +464,12 @@ class TerminalViewController: NSViewController {
 
                 // Seeing our own sentinel echoed back is proof the shell consumed
                 // a full line, i.e. it is sitting at a prompt. This is the only
-                // idle signal available for shells without our OSC 133 .zshrc.
-                isAtPrompt = true
-                flushPendingDirectorySync()
+                // idle signal available for shells without our OSC 133 .zshrc; with the
+                // integration loaded, wait for the 133;B of the prompt about to be drawn.
+                if !hasShellIntegration {
+                    isAtPrompt = true
+                    flushPendingDirectorySync()
+                }
 
                 // Discard everything in the current buffer up to and including the current line
                 // This ensures the echo of the command itself is completely hidden.
@@ -468,11 +534,14 @@ class TerminalViewController: NSViewController {
         if attributed.length > 0 {
             textView.textStorage?.append(attributed)
             trimScrollbackIfNeeded()
-            textView.scrollToEndOfDocument(nil)
-            updateScrollVisibility()
+            needsScrollToEnd = true
         }
 
+        // Pure cursor movement changes nothing here; leave the caret where the user has it.
+        if attributed.length == 0, markers.isEmpty { return }
+
         applySemanticMarkers(markers)
+        if completionCapture != nil { return }
 
         // Fall back to the end-of-text heuristic only while no 133;B marker has
         // pinned the prompt location for the current prompt.
@@ -499,6 +568,7 @@ class TerminalViewController: NSViewController {
                 promptLocationIsPinned = true
                 isCommandRunning = false
                 isAtPrompt = true
+                hasShellIntegration = true
                 flushPendingDirectorySync()
             case .commandStart:
                 isCommandRunning = true
@@ -506,6 +576,10 @@ class TerminalViewController: NSViewController {
             case .commandEnd(let code):
                 isCommandRunning = false
                 lastExitCode = code
+            case .completionStart:
+                completionCapture = ""
+            case .completionEnd:
+                break // only meaningful while capturing
             }
         }
     }
@@ -522,8 +596,12 @@ class TerminalViewController: NSViewController {
 
     private func parseANSI(_ text: String) -> NSAttributedString {
         let result = NSMutableAttributedString()
-        var currentColor: NSColor = AppDesignSystem.Terminal.foreground
-        var currentBold = false
+        var currentColor = sgrColor
+        var currentBold = sgrBold
+        defer {
+            sgrColor = currentColor
+            sgrBold = currentBold
+        }
 
         var i = text.startIndex
         while i < text.endIndex {
@@ -624,11 +702,9 @@ class TerminalViewController: NSViewController {
                 i = j < text.endIndex ? text.index(after: j) : text.endIndex
             } else {
                 // Regular character
-                var normalText = ""
-                while i < text.endIndex && text[i] != "\u{1B}" {
-                    normalText.append(text[i])
-                    i = text.index(after: i)
-                }
+                let end = text[i...].firstIndex(of: "\u{1B}") ?? text.endIndex
+                let normalText = String(text[i..<end])
+                i = end
 
                 if !normalText.isEmpty {
                     let font = AppDesignSystem.Typography.monospace(weight: currentBold ? .bold : .regular)
@@ -656,6 +732,8 @@ class TerminalViewController: NSViewController {
         case promptEnd            // 133;B  — end of the prompt string; user input begins here
         case commandStart         // 133;C  — the entered command has begun executing
         case commandEnd(Int?)     // 133;D  — command finished; associated value is the exit code
+        case completionStart      // 133;MFE-S — our Tab-completion widget has started
+        case completionEnd(String) // 133;MFE-E — it finished; associated value is the completed line
     }
 
     /// Strip OSC (Operating System Command) sequences that can appear in prompts,
@@ -697,8 +775,10 @@ class TerminalViewController: NSViewController {
                     continue
                 }
             }
-            output.append(char)
-            i = text.index(after: i)
+            // Copy up to the next escape in one go; output is mostly plain text.
+            let from = i
+            i = text[text.index(after: from)...].firstIndex(of: "\u{1B}") ?? text.endIndex
+            output += text[from..<i]
         }
         return output
     }
@@ -722,6 +802,8 @@ class TerminalViewController: NSViewController {
             // 133;D or 133;D;<exit-code> (nonce already removed)
             let code = parts.count >= 3 ? Int(parts[2]) : nil
             return .commandEnd(code)
+        case "MFE-S": return .completionStart
+        case "MFE-E": return .completionEnd(parts.dropFirst(2).joined(separator: ";"))
         default:
             return nil
         }
@@ -733,7 +815,8 @@ class TerminalViewController: NSViewController {
         var i = text.startIndex
         var incompleteStart: String.Index?
         while i < text.endIndex {
-            guard text[i] == "\u{1B}" else { i = text.index(after: i); continue }
+            guard let escape = text[i...].firstIndex(of: "\u{1B}") else { break }
+            i = escape
             let next = text.index(after: i)
             if next == text.endIndex { incompleteStart = i; break }
 
@@ -801,30 +884,7 @@ class TerminalViewController: NSViewController {
     }
 
     private func writeToShell(_ text: String) {
-        guard primaryFD >= 0, let data = text.data(using: .utf8) else { return }
-        let fd = primaryFD
-        ptyWriteQueue.async {
-            data.withUnsafeBytes { raw in
-                guard let base = raw.baseAddress else { return }
-                var offset = 0
-                var retries = 0
-                // The master is non-blocking: handle partial writes and a full PTY buffer
-                // instead of silently dropping the rest of the input.
-                while offset < raw.count {
-                    let written = write(fd, base.advanced(by: offset), raw.count - offset)
-                    if written > 0 {
-                        offset += written
-                        retries = 0
-                    } else if written < 0, errno == EINTR || errno == EAGAIN, retries < 200 {
-                        retries += 1
-                        usleep(1000)
-                    } else {
-                        debugLog("[Terminal] write to PTY failed: \(String(cString: strerror(errno)))")
-                        break
-                    }
-                }
-            }
-        }
+        ptySession?.write(Data(text.utf8))
     }
 
     /// True while a program (not the shell prompt) is waiting on a password-style prompt.
@@ -851,6 +911,7 @@ class TerminalViewController: NSViewController {
     func sendControlByte(_ byte: UInt8) {
         guard primaryFD >= 0 else { return }
         secretInput = ""
+        pendingCompletion = nil
         let nsText = textView.string as NSString
         let pendingInput = promptLocation <= nsText.length ? nsText.substring(from: promptLocation) : ""
         if byte == 0x04, isAtPrompt, !pendingInput.isEmpty { return } // Ctrl-D only ends an empty line
@@ -869,20 +930,12 @@ class TerminalViewController: NSViewController {
             }
         }
 
-        var value = byte
-        _ = write(primaryFD, &value, 1)
+        ptySession?.write(Data([byte]))
     }
 
     private func terminateShellSession() {
         suppressionTimeoutTask?.cancel()
         suppressionTimeoutTask = nil
-        outputTask?.cancel()
-        outputTask = nil
-        outputContinuation?.finish()
-        outputContinuation = nil
-        primaryHandle?.readabilityHandler = nil
-        primaryHandle = nil
-
         if let task = shellTask, task.isRunning {
             // Closing a terminal hangs up the shell (interactive shells ignore SIGTERM);
             // zsh forwards SIGHUP to its jobs.
@@ -896,10 +949,10 @@ class TerminalViewController: NSViewController {
             secondaryFD = -1
         }
 
-        if primaryFD >= 0 {
-            close(primaryFD)
-            primaryFD = -1
-        }
+        // The session closes the descriptor itself, after queued writes have run.
+        primaryFD = -1
+        ptySession?.close()
+        ptySession = nil
     }
 
     /// "zsh — ~/Desktop" next to the header title.
@@ -1017,7 +1070,39 @@ function mfe_preexec() {
 add-zsh-hook precmd mfe_precmd
 add-zsh-hook preexec mfe_preexec
 
+# Tab completion. The app keeps the line being typed, so it sends the line here, gets the
+# completed text back, and the line editor is left empty for the command that follows.
+function mfe-complete() {
+    setopt localoptions no_auto_list no_auto_menu no_menu_complete no_list_ambiguous no_beep
+    local ch line='' LISTMAX=0
+    printf '\033]133;MFE-S;%s\007' "$MFE_NONCE"
+    while IFS= read -r -k 1 ch; do
+        [[ "$ch" == $'\n' || "$ch" == $'\r' ]] && break
+        line+="$ch"
+    done
+    BUFFER="$line"
+    CURSOR=$#BUFFER
+    zle expand-or-complete
+    if [[ "$BUFFER" == "$line" ]]; then
+        local LINES=2000        # list everything; never stop to ask
+        zle list-choices
+    fi
+    zle -R
+    line="$BUFFER"
+    BUFFER=''
+    zle -Rc
+    printf '\033]133;MFE-E;%s;%s\007' "$line" "$MFE_NONCE"
+}
+zle -N mfe-complete
+for mfe_keymap in emacs viins vicmd; do
+    bindkey -M $mfe_keymap '\e[5379~' mfe-complete
+done
+unset mfe_keymap
+
 """#
+
+    /// Private key sequence bound to `mfe-complete` in the integration script.
+    private static let completionKeySequence = "\u{1B}[5379~"
 
     private func installShellIntegration(in directory: URL) {
         let scriptURL = directory.appendingPathComponent("mfe-integration.zsh")
@@ -1279,8 +1364,14 @@ extension TerminalViewController: NSTextViewDelegate {
             // The shell is about to run a command; treat it as busy immediately
             // so a directory sync in the gap before the 133;C marker is deferred
             // rather than injected into the running program.
+            pendingCompletion = nil
+            if isAtPrompt, hasShellIntegration, input.contains("\t") {
+                // A pasted tab must reach the command as text, not trigger completion.
+                writeToShell("\u{1B}[200~" + input + "\u{1B}[201~\n")
+            } else {
+                writeToShell(input + "\n")
+            }
             isAtPrompt = false
-            writeToShell(input + "\n")
             return true
         } else if commandSelector == #selector(NSResponder.moveUp(_:)) {
             if !commandHistory.isEmpty && historyIndex > 0 {
@@ -1302,17 +1393,82 @@ extension TerminalViewController: NSTextViewDelegate {
             // If already past history (historyIndex >= commandHistory.count), stay there
             return true
         } else if commandSelector == #selector(NSResponder.insertTab(_:)) {
-            // Synchronize uncommitted typed line with ZLE before sending tab for completion
-            let fullText = textView.string as NSString
-            let currentInput = fullText.substring(from: promptLocation)
-            if !currentInput.isEmpty {
-                writeToShell(currentInput + "\t")
-            } else {
-                writeToShell("\t")
-            }
+            requestCompletion()
             return true
         }
         return false
+    }
+
+    // MARK: - Tab completion
+
+    /// The line being typed lives only in this view; the shell sees it on Return. So Tab must
+    /// not leave a copy in the shell's line editor: the integration script's widget receives
+    /// the text, completes it, reports the result in a 133;MFE-E marker and clears itself.
+    private func requestCompletion() {
+        guard isAtPrompt, hasShellIntegration else {
+            if isCommandRunning {
+                textView.insertText("\t", replacementRange: textView.selectedRange())
+            } else {
+                NSSound.beep() // a shell without our integration cannot report its completion
+            }
+            return
+        }
+        guard pendingCompletion == nil else { return }
+        let text = textView.string as NSString
+        let caret = max(promptLocation, min(textView.selectedRange().location, text.length))
+        let head = text.substring(with: NSRange(location: promptLocation, length: caret - promptLocation))
+        guard !head.isEmpty, !Self.containsControlCharacters(head) else { return }
+        pendingCompletion = head
+        writeToShell(Self.completionKeySequence + head + "\n")
+    }
+
+    private func finishCompletion(with line: String, widgetOutput: String) {
+        guard let head = pendingCompletion else { return } // Return was pressed meanwhile
+        pendingCompletion = nil
+        let text = textView.string as NSString
+        guard isAtPrompt, promptLocation <= text.length, !Self.containsControlCharacters(line) else { return }
+        let current = text.substring(from: promptLocation)
+        // Keep whatever is right of the caret or was typed while waiting. If the completed
+        // part itself was edited, the answer is stale.
+        guard current.hasPrefix(head) else { return }
+
+        if line == head {
+            showCandidates(Self.completionCandidates(in: widgetOutput))
+            return
+        }
+        guard !line.isEmpty else { return }
+        replaceCurrentInput(with: line + current.dropFirst(head.count))
+        textView.setSelectedRange(NSRange(location: promptLocation + (line as NSString).length, length: 0))
+        textView.scrollRangeToVisible(textView.selectedRange())
+    }
+
+    /// The widget's output for an ambiguous word is: line, newline, ESC[J, list, ESC[<n>A.
+    nonisolated static func completionCandidates(in output: String) -> String {
+        guard let start = output.range(of: "\u{1B}[J"),
+              let end = output.range(of: "\u{1B}\\[[0-9]*A", options: .regularExpression, range: start.upperBound..<output.endIndex)
+        else { return "" }
+        return output[start.upperBound..<end.lowerBound]
+            .replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[@-~]", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "")
+            .trimmingCharacters(in: .newlines)
+    }
+
+    /// Lists candidates above the prompt line, leaving the prompt and typed text in place.
+    private func showCandidates(_ candidates: String) {
+        guard !candidates.isEmpty, let storage = textView.textStorage else { return }
+        let caret = textView.selectedRange()
+        let beforePrompt = NSRange(location: 0, length: promptLocation)
+        let newline = (textView.string as NSString).range(of: "\n", options: .backwards, range: beforePrompt)
+        let lineStart = newline.location == NSNotFound ? 0 : newline.location + 1
+        let list = NSAttributedString(string: candidates + "\n", attributes: [
+            .foregroundColor: AppDesignSystem.Terminal.dimForeground,
+            .font: AppDesignSystem.Typography.monospace()
+        ])
+        storage.insert(list, at: lineStart)
+        promptLocation += list.length
+        textView.setSelectedRange(NSRange(location: caret.location + list.length, length: caret.length))
+        textView.scrollToEndOfDocument(nil)
     }
 
     private func replaceCurrentInput(with text: String) {

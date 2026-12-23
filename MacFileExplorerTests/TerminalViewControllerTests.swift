@@ -308,6 +308,34 @@ class TerminalViewControllerTests: XCTestCase {
         XCTAssertTrue(sut.isAtPrompt)
     }
 
+    func testColour_CarriesOverToTheNextRead() throws {
+        _ = sut.view
+        sut.processOutput("MFE_SENTINEL_12345\n")
+        sut.processOutput("\u{1B}[31mred")
+        sut.processOutput("still\u{1B}[0mplain")
+        let storage = try XCTUnwrap(sut.view.subviews.lazy.compactMap { ($0 as? NSScrollView)?.documentView as? NSTextView }.first?.textStorage)
+        func colour(of word: String) -> NSColor? {
+            storage.attribute(.foregroundColor, at: (storage.string as NSString).range(of: word).location, effectiveRange: nil) as? NSColor
+        }
+        XCTAssertEqual(colour(of: "still"), AppDesignSystem.TerminalANSI.red)
+        XCTAssertEqual(colour(of: "plain"), AppDesignSystem.Terminal.foreground)
+    }
+
+    func testLineBreakSplitAcrossReads_IsOneLineBreak() {
+        _ = sut.view
+        sut.processOutput("MFE_SENTINEL_12345\n")
+        sut.processOutput("one\r")
+        sut.processOutput("\ntwo")
+        XCTAssertTrue(sut.textViewStringForTesting.hasSuffix("one\ntwo"))
+    }
+
+    func testSplitAtStateChanges_CutsAfterMarkersAndAtScreenSwitches() {
+        let esc = "\u{1B}"
+        XCTAssertEqual(TerminalViewController.splitAtStateChanges("a\(esc)]133;B\u{07}b\(esc)[31mc\(esc)[?1049hd"),
+                       ["a\(esc)]133;B\u{07}", "b\(esc)[31mc", "\(esc)[?1049hd"])
+        XCTAssertEqual(TerminalViewController.splitAtStateChanges("plain"), ["plain"])
+    }
+
     func testLooksLikeSecretPrompt() {
         XCTAssertTrue(TerminalViewController.looksLikeSecretPrompt("[sudo] password for me:"))
         XCTAssertTrue(TerminalViewController.looksLikeSecretPrompt("Enter passphrase for key '/x': "))
