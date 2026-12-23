@@ -22,7 +22,6 @@ enum StartWidgetAction {
     case openTerminal
     case ejectAll
     case newFolder
-    case taskCompleted(String)
 }
 
 class StartWidgetView: NSView {
@@ -55,6 +54,7 @@ class StartWidgetView: NSView {
     private var iconView: NSImageView!
     private var dismissButton: NSButton!
     var contentView: NSView!
+    private var accentColorObserver: NSObjectProtocol?
 
     // MARK: - Initialization
 
@@ -76,7 +76,10 @@ class StartWidgetView: NSView {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        // Block observers are only removed through their token.
+        if let accentColorObserver {
+            NotificationCenter.default.removeObserver(accentColorObserver)
+        }
     }
 
     // MARK: - Setup
@@ -194,7 +197,7 @@ class StartWidgetView: NSView {
     }
 
     private func observeAccentColorChanges() {
-        NotificationCenter.default.addObserver(
+        accentColorObserver = NotificationCenter.default.addObserver(
             forName: .accentColorDidChangeNotification,
             object: nil,
             queue: .main
