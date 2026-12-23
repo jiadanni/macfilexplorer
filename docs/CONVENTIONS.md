@@ -27,18 +27,15 @@ This document consolidates the project's active conventions for dependency injec
   - `*Delegate` for communication protocols (avoid `*Observer`, `*Listener`, or `*Watcher`)
 - Delegate properties must be `weak var delegate: <Name>Delegate?`.
 
-## 4. Grouped Settings (`SettingsStore`)
+## 4. Settings (`SettingsStore`)
 
-Access preferences via domain groups on `SettingsStore` rather than raw `UserDefaults` keys:
-
-- `store.appearance` (accent color, theme, zoom level, folder colors)
-- `store.view` (default view mode, hidden files, folder sizes)
-- `store.fileOperations` (conflict handling, confirmations)
-- `store.uiVisibility` (status bar, toolbar buttons)
-- `store.contextMenu` (context menu item visibility)
-- `store.sidebar` (favorites, expansion behavior)
-- `store.goMenu` (Go menu locations)
-- `store.startPage` (onboarding and start widgets)
+- Read and write preferences through the typed properties of an injected `SettingsStoreProtocol` (`store.zoomLevel`, `store.showStatusBar`), never through raw `UserDefaults`.
+- `SettingsStore` announces every change to a `UserDefaults.Keys` key exactly once, whether it came from a typed setter, `setValue`, `removeValue`, Apply, import or reset. Do not post your own notification after writing. Wrap several writes in `performBatchUpdates` to announce them together.
+- React to a change with the matching `SettingsStoreDelegate` callback, or with `settingsStore(_:didChangeValuesForKeys:)` for keys that have no dedicated one.
+- When adding a preference:
+  - add the key to `UserDefaults.Keys`, and to `defaultBoolValue` if it is a boolean that defaults to `true`;
+  - add its rule to `SettingsPortability.rule(for:)` unless it is a plain exportable boolean. Set `isExportable: false` for anything that reveals visited locations or activity.
+- Preference panes subclass `SettingsPaneViewController`, read staged values from `pending`, and only stage edits. Opening a pane must not write to the store.
 
 ## 5. Testing & Verification
 
