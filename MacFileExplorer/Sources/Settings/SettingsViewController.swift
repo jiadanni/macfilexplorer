@@ -26,10 +26,22 @@ extension NSScrollView {
     }
 }
 
-class SettingsViewController: NSSplitViewController, SettingsSidebarDelegate {
+final class SettingsViewController: NSSplitViewController, SettingsSidebarDelegate {
+    private let pending: PendingSettings
+    let transferPresenter: SettingsTransferPresenter
+    private(set) var currentSection: SettingsSection = .general
 
-    private var currentContentViewController: NSViewController?
-    weak var changeDelegate: SettingsChangeDelegate?
+    init(pending: PendingSettings = PendingSettings()) {
+        self.pending = pending
+        transferPresenter = SettingsTransferPresenter(pending: pending)
+        super.init(nibName: nil, bundle: nil)
+        transferPresenter.onStoreReplaced = { [weak self] in self?.reloadCurrentSection() }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -49,71 +61,53 @@ class SettingsViewController: NSSplitViewController, SettingsSidebarDelegate {
         sidebarItem.canCollapse = false
         addSplitViewItem(sidebarItem)
 
-        // Initial content area (General settings)
-        let initialContentVC = GeneralSettingsViewController()
-        initialContentVC.changeDelegate = changeDelegate
-        let contentItem = NSSplitViewItem(viewController: initialContentVC)
+        addContentItem(for: currentSection)
+    }
+
+    private func addContentItem(for section: SettingsSection) {
+        let contentItem = NSSplitViewItem(viewController: makeContentViewController(for: section))
         contentItem.minimumThickness = 400
         addSplitViewItem(contentItem)
-        currentContentViewController = initialContentVC
+    }
+
+    private func makeContentViewController(for section: SettingsSection) -> NSViewController {
+        switch section {
+        case .general: return GeneralSettingsViewController(pending: pending)
+        case .appearance: return AppearanceSettingsViewController(pending: pending)
+        case .tabs: return TabsSettingsViewController(pending: pending)
+        case .toolbar: return ToolbarSettingsViewController(pending: pending)
+        case .storage: return StorageSettingsViewController()
+        case .fileOperations: return FileOperationsSettingsViewController(pending: pending)
+        case .goMenu: return GoMenuSettingsViewController(pending: pending)
+        case .terminal: return TerminalSettingsViewController(pending: pending)
+        case .permissions: return PermissionsSettingsViewController()
+        case .advanced: return AdvancedSettingsViewController(pending: pending, transferPresenter: transferPresenter)
+        case .sidebar: return SidebarSettingsViewController(pending: pending)
+        case .contextMenu: return ContextMenuSettingsViewController(pending: pending)
+        }
     }
 
     // MARK: - SettingsSidebarDelegate
 
     func settingsSidebarDidSelectSection(_ section: SettingsSection) {
-        // Get the content split view item (second item)
-        guard splitViewItems.count > 1 else { return }
-
-        // Create new content view controller based on section
-        let newContentVC: NSViewController
-        switch section {
-        case .general:
-            let vc = GeneralSettingsViewController()
-            vc.changeDelegate = changeDelegate
-            newContentVC = vc
-        case .appearance:
-            let vc = AppearanceSettingsViewController()
-            vc.changeDelegate = changeDelegate
-            newContentVC = vc
-        case .tabs:
-            newContentVC = TabsSettingsViewController()
-        case .toolbar:
-            newContentVC = ToolbarSettingsViewController()
-        case .storage:
-            newContentVC = StorageSettingsViewController()
-        case .fileOperations:
-            newContentVC = FileOperationsSettingsViewController()
-        case .goMenu:
-            newContentVC = GoMenuSettingsViewController()
-        case .terminal:
-            newContentVC = TerminalSettingsViewController()
-        case .permissions:
-            newContentVC = PermissionsSettingsViewController()
-        case .advanced:
-            newContentVC = AdvancedSettingsViewController()
-        case .sidebar:
-            newContentVC = SidebarSettingsViewController()
-        case .contextMenu:
-            newContentVC = ContextMenuSettingsViewController()
-        }
-
-        // Remove the old content item safely
+        // The second item holds the content; it is missing while the sidebar is being set up.
         guard let oldContentItem = splitViewItems.safe(at: 1) else { return }
+        currentSection = section
         removeSplitViewItem(oldContentItem)
-
-        // Add new content item
-        let newContentItem = NSSplitViewItem(viewController: newContentVC)
-        newContentItem.minimumThickness = 400
-        addSplitViewItem(newContentItem)
-
-        currentContentViewController = newContentVC
+        addContentItem(for: section)
 
         // Always start scrolled to the top when switching sections
+        guard let newContentVC = splitViewItems.last?.viewController else { return }
         scrollContentToTop(from: newContentVC.view)
-        DispatchQueue.main.async { [weak newContentVC] in
+        DispatchQueue.main.async { [weak self, weak newContentVC] in
             guard let view = newContentVC?.view else { return }
-            self.scrollContentToTop(from: view)
+            self?.scrollContentToTop(from: view)
         }
+    }
+
+    /// Rebuilds the visible pane so its controls match the store and the staged edits.
+    func reloadCurrentSection() {
+        settingsSidebarDidSelectSection(currentSection)
     }
 
     private func scrollContentToTop(from root: NSView) {
@@ -124,49 +118,6 @@ class SettingsViewController: NSSplitViewController, SettingsSidebarDelegate {
 
         for subview in root.subviews {
             scrollContentToTop(from: subview)
-        }
-    }
-    
-    // MARK: - Settings Application
-    
-    func applyChanges() {
-        PendingSettings.shared.applyChanges()
-    }
-    
-    func cancelChanges() {
-        PendingSettings.shared.cancelChanges()
-        // Reload the current view controller to reset UI
-        if let currentVC = currentContentViewController {
-            let section: SettingsSection
-            switch currentVC {
-            case is GeneralSettingsViewController:
-                section = .general
-            case is AppearanceSettingsViewController:
-                section = .appearance
-            case is TabsSettingsViewController:
-                section = .tabs
-            case is ToolbarSettingsViewController:
-                section = .toolbar
-            case is StorageSettingsViewController:
-                section = .storage
-            case is FileOperationsSettingsViewController:
-                section = .fileOperations
-            case is GoMenuSettingsViewController:
-                section = .goMenu
-            case is TerminalSettingsViewController:
-                section = .terminal
-            case is PermissionsSettingsViewController:
-                section = .permissions
-            case is AdvancedSettingsViewController:
-                section = .advanced
-            case is SidebarSettingsViewController:
-                section = .sidebar
-            case is ContextMenuSettingsViewController:
-                section = .contextMenu
-            default:
-                return
-            }
-            settingsSidebarDidSelectSection(section)
         }
     }
 }
