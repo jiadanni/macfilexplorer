@@ -15,6 +15,11 @@ concurrency:
 
 env:
   SWIFTLINT_VERSION: "0.65.1"
+  # SHA-256 of portable_swiftlint.zip; must match the digest GitHub lists for the release asset.
+  # Update it together with SWIFTLINT_VERSION.
+  SWIFTLINT_SHA256: "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0"
+  # Lowest accepted line coverage in percent. Raise it when coverage grows; do not lower it.
+  MIN_LINE_COVERAGE: "29.0"
 
 jobs:
   build:
@@ -88,6 +93,19 @@ jobs:
             echo "Coverage artifacts not found (profdata=${PROFDATA}, test_bin=${TEST_BIN})" > coverage-report.txt
           fi
 
+      - name: Check coverage floor
+        run: |
+          COVERAGE="$(awk '$1 == "TOTAL" { gsub("%", "", $10); print $10 }' coverage-report.txt)"
+          if [ -z "$COVERAGE" ]; then
+            echo "::error::No coverage total found"
+            exit 1
+          fi
+          echo "Line coverage: ${COVERAGE}% (floor ${MIN_LINE_COVERAGE}%)"
+          if ! awk -v actual="$COVERAGE" -v floor="$MIN_LINE_COVERAGE" 'BEGIN { exit !(actual + 0 >= floor + 0) }'; then
+            echo "::error::Line coverage ${COVERAGE}% is below the floor of ${MIN_LINE_COVERAGE}%"
+            exit 1
+          fi
+
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -95,6 +113,22 @@ jobs:
           name: coverage-report
           path: coverage-report.txt
           retention-days: 14
+
+  thread-sanitizer:
+    name: Thread Sanitizer
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@60606e260d2fc5762a71e64e74b2174e8ea3c8bd # v1.6.0
+        with:
+          xcode-version: latest-stable
+
+      # Only the suites that run work off the main thread, to keep the job short.
+      - name: Run concurrent suites
+        run: swift test --sanitize=thread --filter 'PTYSession|Terminal|FileOperation|FileCopyMove|FileBrowserAsync|FileBrowserDataSource|StorageAnalyzer|ColorManagerAndMonitor'
 
   lint:
     name: SwiftLint
@@ -106,6 +140,7 @@ jobs:
       - name: Install pinned SwiftLint
         run: |
           curl -fsSL "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip" -o /tmp/swiftlint.zip
+          echo "${SWIFTLINT_SHA256}  /tmp/swiftlint.zip" | shasum -a 256 --check --strict
           unzip -q /tmp/swiftlint.zip -d /tmp/swiftlint
           chmod +x /tmp/swiftlint/swiftlint
           echo "/tmp/swiftlint" >> "$GITHUB_PATH"

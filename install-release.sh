@@ -173,28 +173,33 @@ if [ "$SHOULD_INSTALL" = true ]; then
     if [ ! -w "$INSTALL_DIR" ]; then
         SUDO=(sudo)
     fi
+    # macOS ships bash 3.2, where "${SUDO[@]}" on an empty array is an "unbound variable"
+    # error under `set -u`; the ${SUDO[@]+...} form expands to nothing instead.
+    as_installer() {
+        ${SUDO[@]+"${SUDO[@]}"} "$@"
+    }
 
     cleanup_staging() {
         if [ -d "$STAGING_APP" ]; then
-            "${SUDO[@]}" rm -rf -- "$STAGING_APP"
+            as_installer rm -rf -- "$STAGING_APP"
         fi
     }
     trap cleanup_staging EXIT
 
-    "${SUDO[@]}" ditto "$APP_PATH" "$STAGING_APP"
+    as_installer ditto "$APP_PATH" "$STAGING_APP"
 
     if [ -d "$DEST_APP" ]; then
-        "${SUDO[@]}" mv "$DEST_APP" "$BACKUP_APP"
+        as_installer mv "$DEST_APP" "$BACKUP_APP"
     fi
 
-    if "${SUDO[@]}" mv "$STAGING_APP" "$DEST_APP"; then
+    if as_installer mv "$STAGING_APP" "$DEST_APP"; then
         if [ -d "$BACKUP_APP" ]; then
-            "${SUDO[@]}" rm -rf -- "$BACKUP_APP"
+            as_installer rm -rf -- "$BACKUP_APP"
         fi
     else
         # Roll back previous installation if swap failed
         if [ -d "$BACKUP_APP" ] && [ ! -d "$DEST_APP" ]; then
-            "${SUDO[@]}" mv "$BACKUP_APP" "$DEST_APP"
+            as_installer mv "$BACKUP_APP" "$DEST_APP"
         fi
         echo "❌ Failed to swap new app into $DEST_APP" >&2
         exit 1

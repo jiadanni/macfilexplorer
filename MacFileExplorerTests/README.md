@@ -1,115 +1,36 @@
-# MacFileExplorer Unit Tests
+# MacFileExplorer Tests
 
-This directory contains unit tests for the MacFileExplorer application.
+The suite runs with Swift Package Manager through the root `Package.swift`. The Xcode project has no test target, and does not need one.
 
-## Test Files
-
-### FileItemTests.swift
-Tests for the `FileItem` model class:
-- Initialization of file and directory items
-- Name and path extraction
-- Directory detection
-- Children loading for directories
-- Icon retrieval
-- File size and modification date
-- Hidden file detection
-- File type determination
-
-### ColorManagerTests.swift
-Tests for the `ColorManager` singleton:
-- Shared instance pattern
-- Setting and retrieving colors for URLs
-- Removing colors
-- Handling multiple colors
-- Color persistence
-
-### ModelTests.swift
-Tests for model enums:
-- ViewMode enum (all cases, raw values, initialization)
-- SplitOrientation enum
-
-### ToolbarViewControllerTests.swift
-Tests for the `ToolbarViewController`:
-- View controller initialization
-- View size constraints
-- Path updates
-- View mode display updates
-- Hidden files display updates
-- Sort display updates
-
-## Running Tests
-
-### Option 1: Using Xcode
-1. Open `MacFileExplorer.xcodeproj` in Xcode
-2. Go to File → New → Target
-3. Select "Unit Testing Bundle"
-4. Name it "MacFileExplorerTests"
-5. Add the test files from the `MacFileExplorerTests` directory
-6. Run tests with ⌘U or Product → Test
-
-### Option 2: Command Line (xcodebuild)
 ```bash
-# Add test target to project first, then run:
-xcodebuild test \
-  -project MacFileExplorer.xcodeproj \
-  -scheme MacFileExplorer \
-  -destination 'platform=macOS'
+./run-tests.sh                                   # everything
+./run-tests.sh --enable-code-coverage            # with coverage
+swift test --filter TerminalLiveShellTests       # one class
+swift test --sanitize=thread --filter PTYSession # with the thread sanitizer
 ```
 
-### Option 3: Using the test script
-```bash
-./run-tests.sh
-```
+New files in this folder are picked up automatically. `AppDelegate.swift` is excluded from the package, so it cannot be tested here.
 
-## Test Coverage
+## What is where
 
-The current test suite covers:
-- ✅ FileItem model (initialization, properties, children)
-- ✅ ColorManager (singleton pattern, CRUD operations)
-- ✅ ViewMode and SplitOrientation enums
-- ✅ ToolbarViewController (basic functionality)
+| Area | Test files |
+|------|------------|
+| File browser | `FileBrowser*Tests.swift`, `NavigationManagerTests.swift` |
+| File model | `FileItemTests.swift`, `ModelTests.swift` |
+| File operations | `FileOperation*Tests.swift`, `FileCopyMoveDialogTests.swift` |
+| Settings | `SettingsStoreTests.swift`, `NewSettingsViewControllerTests.swift` |
+| Permissions, colours, monitoring | `PermissionsManagerTests.swift`, `ColorManagerAndMonitorTests.swift` |
+| Preview | `TextPreviewHandlerTests.swift` |
+| Storage analyzer | `StorageAnalyzerEngineTests.swift` |
+| Symlink and file-identity safety | `SecurityIntegrationTests.swift` |
+| Terminal | `TerminalViewControllerTests.swift` (parsing and state), `TerminalLiveShellTests.swift` (a real zsh), `PTYSessionTests.swift`, `TerminalVisibilityCoordinatorTests.swift` |
+| Toolbar | `ToolbarViewControllerTests.swift` |
 
-### Areas for Additional Testing
-- FileBrowserViewController (view mode switching, file operations)
-- SplitPaneViewController (split management, pane coordination)
-- TabBarController (tab management)
-- FileSystemMonitor (file system change detection)
-- TerminalViewController (command execution, shell integration)
+Shared mocks are in `Support/`.
 
-## Adding New Tests
+## Writing tests
 
-1. Create a new test file in `MacFileExplorerTests/`
-2. Import XCTest and `@testable import MacFileExplorer`
-3. Create a class that inherits from `XCTestCase`
-4. Add test methods (prefix with `test`)
-5. Use XCTest assertions (XCTAssertEqual, XCTAssertTrue, etc.)
-
-Example:
-```swift
-import XCTest
-@testable import MacFileExplorer
-
-class MyNewTests: XCTestCase {
-    
-    func testSomething() {
-        // Arrange
-        let value = 42
-        
-        // Act
-        let result = value * 2
-        
-        // Assert
-        XCTAssertEqual(result, 84)
-    }
-}
-```
-
-## Best Practices
-
-- Use `setUpWithError()` and `tearDownWithError()` for setup/cleanup
-- Create temporary files/directories for file system tests
-- Always clean up test resources
-- Test both success and failure cases
-- Use descriptive test names
-- One assertion concept per test method
-- Avoid dependencies between tests
+- Use `MockSettingsStore` rather than live `UserDefaults`, and a unique temporary folder rather than the home folder. Remove it in `tearDown`.
+- Wait for a condition with a deadline. Fixed sleeps are slow on a fast machine and flaky on a busy one.
+- Assert the outcome, not only that nothing crashed.
+- CI fails if line coverage drops below the floor in `.github/workflows/ci.yml`. Raise the floor when coverage grows.
