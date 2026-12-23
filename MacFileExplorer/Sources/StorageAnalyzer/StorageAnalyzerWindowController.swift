@@ -9,6 +9,17 @@ import Cocoa
 
 class StorageAnalyzerWindowController: NSWindowController {
 
+    /// Keeps the window's controller alive while its window is in use.
+    private static var current: StorageAnalyzerWindowController?
+
+    /// Shows the analyzer window, reusing the one already open.
+    static func show() {
+        let controller = current ?? StorageAnalyzerWindowController()
+        current = controller
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+    }
+
     // MARK: - Initialization
 
     convenience init() {
@@ -21,8 +32,17 @@ class StorageAnalyzerWindowController: NSWindowController {
         window.center()
         window.title = "Storage Analyzer"
         window.minSize = NSSize(width: 700, height: 500)
+        window.isReleasedWhenClosed = false
 
         self.init(window: window)
         window.contentViewController = StorageAnalyzerTabViewController()
+        window.delegate = self
+    }
+}
+
+// MARK: - NSWindowDelegate
+extension StorageAnalyzerWindowController: NSWindowDelegate {
+    func windowWillClose(_ notification: Notification) {
+        if Self.current === self { Self.current = nil }
     }
 }
