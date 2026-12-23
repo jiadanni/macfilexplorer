@@ -21,24 +21,21 @@ final class FileOperationsSettingsViewController: SettingsPaneViewController {
         addSpacer(20)
 
         // Confirmations & Progress section
-        addTitle("Confirmations & Progress:")
+        addTitle("Progress & Confirmation:")
 
-        // Confirm copy operations
-        addCheckbox(title: "Confirm copy/paste operations", key: .confirmCopyOperations)
+        addCheckbox(title: "Show details window when copying", key: .confirmCopyOperations)
         
-        // Confirm move operations
-        addCheckbox(title: "Confirm move operations", key: .confirmMoveOperations)
+        addCheckbox(title: "Show details window when moving", key: .confirmMoveOperations)
         
-        // Confirm delete operations
-        addCheckbox(title: "Confirm delete operations", key: .confirmDeleteOperations)
+        addCheckbox(title: "Ask before moving to the Trash", key: .confirmDeleteOperations)
 
-        addDescription("Show confirmation dialogs with item counts, sizes, and available space before executing operations.", wrapWidth: 450)
+        addDescription("The details window shows sizes, speed and a Pause button. Copying starts at once; you can cancel it there.", wrapWidth: 450)
 
         addSpacer(15)
 
         // Show progress
         addCheckbox(title: "Show progress sheets during operations", key: .showOperationProgress)
 
-        addDescription("Display a progress dialog for multi-file copy, move, paste, and delete operations.", wrapWidth: 450)
+        addDescription("When the details window is off, show a small progress sheet with a Cancel button instead.", wrapWidth: 450)
     }
 }

@@ -44,12 +44,7 @@ class SplitPaneViewController: NSSplitViewController, FileBrowserDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupUI()
-        NotificationCenter.default.addObserver(self, selector: #selector(handlePreviewPaneCloseRequested), name: .previewPaneCloseRequested, object: nil)
         // Per-pane preview visibility restored when each pane is created
-    }
-
-    deinit {
-        NotificationCenter.default.removeObserver(self)
     }
 
     private func setupUI() {
@@ -210,11 +205,6 @@ class SplitPaneViewController: NSSplitViewController, FileBrowserDelegate {
         panes[activePaneIndex].toggleHiddenFilesState()
     }
     
-    func updateZoomLevel(to level: Double) {
-        guard activePaneIndex < panes.count else { return }
-        panes[activePaneIndex].setZoomLevel(level)
-    }
-
     // MARK: - Private Methods
 
     private func updateClosePaneButtonVisibility() {
@@ -367,10 +357,6 @@ class SplitPaneViewController: NSSplitViewController, FileBrowserDelegate {
         let activePane = panes[activePaneIndex]
         activePane.toolbarDidTogglePreviewPane()
         SettingsStore.shared.previewPaneVisible = activePane.previewVisible
-    }
-
-    @objc private func handlePreviewPaneCloseRequested() {
-        togglePreviewPane()
     }
 
     func isShowingHiddenFiles() -> Bool {

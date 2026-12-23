@@ -17,7 +17,6 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
     private var tabButtons: [NSButton] = []
     private var tabCloseButtons: [NSButton] = []
     private var accentColorObserver: NSObjectProtocol?
-    private var zoomObserver: NSObjectProtocol?
     private let session = TabSessionStore()
     private var isRestoringSession = false
     
@@ -40,20 +39,11 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         accentColorObserver = NotificationCenter.default.addObserver(forName: .accentColorDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.updateTabButtons()
         }
-        
-        zoomObserver = NotificationCenter.default.addObserver(forName: .zoomDidChangeNotification, object: nil, queue: .main) { [weak self] notification in
-            if let zoomValue = notification.object as? Double {
-                self?.updateZoomLevel(to: zoomValue)
-            }
-        }
     }
     
     deinit {
         if let accentColorObserver {
             NotificationCenter.default.removeObserver(accentColorObserver)
-        }
-        if let zoomObserver {
-            NotificationCenter.default.removeObserver(zoomObserver)
         }
     }
 
@@ -262,12 +252,6 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         tab is SplitPaneViewController && !(tab is SettingsSplitPaneViewController)
     }
 
-    private func postTabChangeNotification() {
-        saveSession()
-        guard let currentTabVC = tabs.safe(at: currentTabIndex) else { return }
-        NotificationCenter.default.post(name: .tabDidChangeNotification, object: currentTabVC)
-    }
-
     @objc private func tabButtonClicked(_ sender: NSButton) {
         selectTab(at: sender.tag)
     }
@@ -283,7 +267,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         if let splitVC = owningSplitViewController() {
             splitVC.updateTerminalDirectory()
         }
-        postTabChangeNotification()
+        saveSession()
     }
 
     // MARK: - Public Methods
@@ -305,7 +289,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         currentTabIndex = tabs.count - 1
 
         updateTabButtons()
-        postTabChangeNotification()
+        saveSession()
     }
 
     func addStartTab() {
@@ -325,7 +309,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         currentTabIndex = tabs.count - 1
 
         updateTabButtons()
-        postTabChangeNotification()
+        saveSession()
     }
 
     func showStartTab() {
@@ -333,7 +317,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         for (index, tab) in tabs.enumerated() where tab is StartViewController {
             tabView.selectTabViewItem(at: index)
             currentTabIndex = index
-            postTabChangeNotification()
+            saveSession()
             return
         }
 
@@ -365,7 +349,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         if currentTabIndex >= tabs.count { currentTabIndex = tabs.count - 1 }
         tabView.selectTabViewItem(at: currentTabIndex)
         updateTabButtons()
-        postTabChangeNotification()
+        saveSession()
     }
 
     @objc private func closeTabButtonClicked(_ sender: NSButton) {
@@ -473,14 +457,6 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         }
     }
 
-    func updateZoomLevel(to level: Double) {
-        // Forward zoom level to the current tab/pane
-        guard currentTabIndex < tabs.count else { return }
-        if let splitPane = tabs[currentTabIndex] as? SplitPaneViewController {
-            splitPane.updateZoomLevel(to: level)
-        }
-    }
-
     // MARK: - Settings Tab
 
     func openSettingsTab() {
@@ -489,7 +465,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
             tabView.selectTabViewItem(at: existingIndex)
         currentTabIndex = existingIndex
             updateTabButtons()
-            postTabChangeNotification()
+            saveSession()
             return
         }
         let settingsPane = SettingsSplitPaneViewController()
@@ -501,7 +477,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         tabView.selectTabViewItem(at: tabs.count - 1)
         currentTabIndex = tabs.count - 1
         updateTabButtons()
-        postTabChangeNotification()
+        saveSession()
     }
 
     // MARK: - Storage Analyzer Tab
@@ -512,7 +488,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
             tabView.selectTabViewItem(at: existingIndex)
             currentTabIndex = existingIndex
             updateTabButtons()
-            postTabChangeNotification()
+            saveSession()
             return
         }
         let storageAnalyzerVC = StorageAnalyzerTabViewController()
@@ -524,7 +500,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         tabView.selectTabViewItem(at: tabs.count - 1)
         currentTabIndex = tabs.count - 1
         updateTabButtons()
-        postTabChangeNotification()
+        saveSession()
     }
 
     public func openInNewTab(url: URL) {
@@ -549,7 +525,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         
         // Navigate to the URL in the new tab
         splitPane.navigateToURL(url)
-        postTabChangeNotification()
+        saveSession()
     }
 }
 
@@ -634,7 +610,7 @@ extension TabBarController: StartViewControllerDelegate {
         if let splitPane = tabs[currentTabIndex] as? SplitPaneViewController {
             splitPane.navigateToURL(url)
         }
-        postTabChangeNotification()
+        saveSession()
     }
 
     func startViewDidRequestOpenSettings() {

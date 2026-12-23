@@ -6,17 +6,6 @@ protocol SettingsSidebarDelegate: AnyObject {
     func settingsSidebarDidSelectSection(_ section: SettingsSection)
 }
 
-// MARK: - Settings Change Delegate
-
-protocol SettingsChangeDelegate: AnyObject {
-    func settingsDidChange()
-}
-
-protocol SettingsApplyable: AnyObject {
-    func applyChanges()
-    func cancelChanges()
-}
-
 // MARK: - Settings Sections Enum
 
 enum SettingsSection: String, CaseIterable {

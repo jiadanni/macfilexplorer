@@ -141,11 +141,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
         // Helper to check if menu item should be shown
         let settings = SettingsStore.shared
         func shouldShow(_ key: UserDefaults.Keys, defaultValue: Bool = false) -> Bool {
-            if let stored = settings.value(forKey: key.rawValue) as? Bool {
-                return stored
-            }
-            UserDefaults.standard.set(defaultValue, forKey: key.rawValue)
-            return defaultValue
+            settings.value(forKey: key.rawValue) as? Bool ?? defaultValue
         }
 
         // Add location shortcuts based on settings

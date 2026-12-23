@@ -45,7 +45,6 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
     /// Last known free space text for the current volume. Reading it can block on network disks.
     private var diskSpaceText: String?
     private var diskSpaceTask: Task<Void, Never>?
-    private var defaultsObserver: NSObjectProtocol?
     let folderSizeLoader = FolderSizeLoader()
     // Per-pane preview management
     var previewSplitView: NSSplitView?
@@ -239,7 +238,6 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
     deinit {
         settings.removeDelegate(stateHandler)
         NotificationCenter.default.removeObserver(self)
-        if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         diskSpaceTask?.cancel()
     }
 
@@ -336,12 +334,10 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
 
         updateFilterIndicator()
         applyStatusBarVisibility()
-        defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyStatusBarVisibility() }
-        }
     }
 
-    private func applyStatusBarVisibility() {
+    func applyStatusBarVisibility() {
+        guard isViewLoaded else { return }
         let isVisible = settings.showStatusBar
         guard statusBarViewController.view.isHidden == isVisible else { return }
         statusBarViewController.view.isHidden = !isVisible

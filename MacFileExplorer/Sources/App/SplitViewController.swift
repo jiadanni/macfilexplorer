@@ -271,10 +271,6 @@ class SplitViewController: NSSplitViewController, SidebarDelegate, TabBarControl
         (tabBarController as TabBarController?)?.openInNewTab(url: url)
     }
 
-    func updateZoomLevel(to level: Double) {
-        tabBarController?.updateZoomLevel(to: level)
-    }
-
     func goBack() {
         tabBarController?.goBack()
     }

@@ -38,7 +38,6 @@ final class SettingsSplitPaneViewController: SplitPaneViewController {
     override func setViewMode(_ viewMode: ViewMode) { }
     override func toggleHiddenFiles() { }
     override func isShowingHiddenFiles() -> Bool { return false }
-    override func updateZoomLevel(to level: Double) { }
     override func goBack() { }
     override func goForward() { }
 }
