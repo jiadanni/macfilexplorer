@@ -92,6 +92,19 @@ class TerminalViewController: NSViewController {
     /// Output of the completion widget being collected; never shown as is.
     private var completionCapture: String?
 
+    /// Folder with the shell configuration (`ZDOTDIR`).
+    private let configDirectory: URL?
+
+    init(configDirectory: URL? = TerminalViewController.defaultConfigDirectory) {
+        self.configDirectory = configDirectory
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        configDirectory = Self.defaultConfigDirectory
+        super.init(coder: coder)
+    }
+
     override func loadView() {
         view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 200))
         setupUI()
@@ -998,15 +1011,10 @@ class TerminalViewController: NSViewController {
     private func getOrCreateTerminalConfigDir() -> String? {
         let fileManager = FileManager.default
 
-        // Get Application Support directory
-        guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+        guard let terminalConfigDir = configDirectory else {
             logError("Finding Application Support failed", to: .terminal)
             return nil
         }
-
-        let terminalConfigDir = appSupport
-            .appendingPathComponent("MacFileExplorer", isDirectory: true)
-            .appendingPathComponent("terminal", isDirectory: true)
 
         // Create directory if needed
         if !fileManager.fileExists(atPath: terminalConfigDir.path) {
@@ -1126,14 +1134,13 @@ unset mfe_keymap
 
     /// Returns the path to the terminal config file for external editing.
     static func terminalConfigFilePath() -> URL? {
-        let fileManager = FileManager.default
-        guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        return appSupport
+        defaultConfigDirectory?.appendingPathComponent(".zshrc")
+    }
+
+    static var defaultConfigDirectory: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
             .appendingPathComponent("MacFileExplorer", isDirectory: true)
             .appendingPathComponent("terminal", isDirectory: true)
-            .appendingPathComponent(".zshrc")
     }
 
     // MARK: - Public Methods

@@ -8,6 +8,7 @@ final class TerminalLiveShellTests: XCTestCase {
     private var sut: TerminalViewController!
     private var textView: NSTextView!
     private var savedShell: String?
+    private var configDirectory: URL!
 
     override func setUp() async throws {
         savedShell = ProcessInfo.processInfo.environment["SHELL"]
@@ -16,7 +17,14 @@ final class TerminalLiveShellTests: XCTestCase {
             .appendingPathComponent("mfe-term-\(UUID().uuidString.prefix(8))")
             .resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        sut = TerminalViewController()
+        // The configuration the app ships, in a folder of its own: never the developer's.
+        configDirectory = try makeTemporaryDirectory()
+        try FileManager.default.copyItem(
+            at: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("MacFileExplorer/Resources/default-terminal.zshrc"),
+            to: configDirectory.appendingPathComponent(".zshrc")
+        )
+        sut = TerminalViewController(configDirectory: configDirectory)
         textView = try XCTUnwrap(findTextView(in: sut.view))
         try await wait("shell prompt") { self.sut.isAtPrompt && self.sut.textViewStringForTesting.hasSuffix("$ ") }
         sut.changeDirectory(to: directory.path)
@@ -30,6 +38,7 @@ final class TerminalLiveShellTests: XCTestCase {
         textView = nil
         if let savedShell { setenv("SHELL", savedShell, 1) } else { unsetenv("SHELL") }
         try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.removeItem(at: configDirectory)
     }
 
     // MARK: - Tab completion

@@ -15,10 +15,12 @@ class TerminalViewControllerTests: XCTestCase {
     
     var sut: TerminalViewController!
     var mockDelegate: MockTerminalViewControllerDelegate!
+    private var configDirectory: URL!
     
-    override func setUp() {
-        super.setUp()
-        sut = TerminalViewController()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        configDirectory = try makeTemporaryDirectory()
+        sut = TerminalViewController(configDirectory: configDirectory)
         // These tests feed the legacy un-nonced marker/sentinel forms; the nonce
         // behaviour has its own tests below.
         sut.markerNonce = nil
@@ -29,6 +31,7 @@ class TerminalViewControllerTests: XCTestCase {
     override func tearDown() {
         sut = nil
         mockDelegate = nil
+        try? FileManager.default.removeItem(at: configDirectory)
         super.tearDown()
     }
     
@@ -183,7 +186,7 @@ class TerminalViewControllerTests: XCTestCase {
     }
     
     func testDeinit_CleanupShellSession() {
-        var tempVC: TerminalViewController? = TerminalViewController()
+        var tempVC: TerminalViewController? = TerminalViewController(configDirectory: configDirectory)
         _ = tempVC?.view
         tempVC?.viewDidLoad()
 
