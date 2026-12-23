@@ -444,6 +444,57 @@ final class SettingsPortabilityTests: XCTestCase {
         XCTAssertEqual(store.value(forKey: UserDefaults.Keys.showFileExtensions.rawValue) as? Bool, true)
     }
 
+    private func importObject(_ object: [String: Any]) throws -> (applied: [String], ignored: [String]) {
+        try SettingsPortability.importData(JSONSerialization.data(withJSONObject: object), into: store)
+    }
+
+    func testImportChecksTypesEvenWhenNothingIsStored() throws {
+        let invalid: [(UserDefaults.Keys, Any)] = [
+            (.showStatusBar, 1), (.showStatusBar, "true"), (.maximumPanes, true), (.maximumPanes, 9), (.maximumPanes, 2.5),
+            (.sidebarOrder, -1), (.zoomLevel, 50), (.zoomLevel, true), (.previewPaneWidth, 5), (.previewPanePosition, "left"),
+            (.defaultViewMode, "grid"), (.defaultSortColumn, "Colour"), (.startupFolder, "relative"), (.accentColor, "#FFFFFF"),
+            (.globalFolderColor, "red"), (.columnVisibility, ["SizeColumn": 1]), (.sidebarFavorites, [1, 2]),
+            (.globalFolderColors, ["Docs": 3])
+        ]
+        for (key, value) in invalid {
+            let result = try importObject([key.rawValue: value])
+            XCTAssertEqual(result.ignored, [key.rawValue], "\(key) accepted \(value)")
+            XCTAssertNil(store.value(forKey: key.rawValue))
+        }
+    }
+
+    func testImportAcceptsValuesFromOlderExports() throws {
+        let valid: [String: Any] = [
+            UserDefaults.Keys.showStatusBar.rawValue: false,
+            UserDefaults.Keys.maximumPanes.rawValue: 4,
+            UserDefaults.Keys.zoomLevel.rawValue: 1,
+            UserDefaults.Keys.defaultViewMode.rawValue: "windowsList",
+            UserDefaults.Keys.globalFolderColor.rawValue: "#FF0000",
+            UserDefaults.Keys.columnVisibility.rawValue: ["SizeColumn": false],
+            // No longer exported, still accepted.
+            UserDefaults.Keys.sidebarFavorites.rawValue: ["/tmp"],
+            UserDefaults.Keys.folderSortPreferences.rawValue: ["/tmp": "NameColumn|asc"]
+        ]
+        let result = try importObject(valid)
+        XCTAssertEqual(result.applied, valid.keys.sorted())
+        XCTAssertEqual(store.maximumPanes, 4)
+        XCTAssertEqual(store.defaultViewMode, .windowsList)
+    }
+
+    func testExportLeavesOutVisitedPathsFavoritesAndHistory() throws {
+        store.setValue(["/secret"], forKey: UserDefaults.Keys.sidebarFavorites.rawValue)
+        store.setValue(["/secret"], forKey: UserDefaults.Keys.favoriteWidgetFolders.rawValue)
+        store.setValue(["/secret": "NameColumn|asc"], forKey: UserDefaults.Keys.folderSortPreferences.rawValue)
+        store.setValue("/secret", forKey: UserDefaults.Keys.storageAnalyzerLastScanPath.rawValue)
+        store.setValue(Data([1]), forKey: UserDefaults.Keys.operationMetricsLog.rawValue)
+        store.setValue(["/secret"], forKey: UserDefaults.Keys.grantedDirectoriesPaths.rawValue)
+        store.showStatusBar = false
+
+        let exported = try JSONSerialization.jsonObject(with: SettingsPortability.exportData(from: store)) as? [String: Any]
+
+        XCTAssertEqual(exported.map { Array($0.keys) }, [UserDefaults.Keys.showStatusBar.rawValue])
+    }
+
     func testImportRejectsNonObjectJSON() {
         XCTAssertThrowsError(try SettingsPortability.importData(Data("[1,2]".utf8), into: store))
     }

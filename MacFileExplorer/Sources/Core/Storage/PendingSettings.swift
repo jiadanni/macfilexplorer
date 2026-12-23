@@ -2,93 +2,87 @@ import Foundation
 
 // MARK: - Pending Settings Storage
 
+/// Changes staged in Preferences until the user applies or cancels them.
+///
+/// Preference panes read through this type so a staged edit stays visible when the user moves
+/// between panes. Each Preferences window or tab owns one instance. Posts `.pendingSettingsDidChange`
+/// (with itself as the object) whenever the staged set changes; `SettingsStore` announces applied values.
 final class PendingSettings {
-    static let shared = PendingSettings()
-    private var pendingChanges: [String: Any] = [:]
-    private let settingsStore: SettingsStoreProtocol
+    private enum Change {
+        case set(Any)
+        case remove
+    }
 
-    private init(settingsStore: SettingsStoreProtocol = SettingsStore.shared) {
+    let settingsStore: SettingsStoreProtocol
+    private var pendingChanges: [String: Change] = [:]
+
+    init(settingsStore: SettingsStoreProtocol = SettingsStore.shared) {
         self.settingsStore = settingsStore
     }
 
+    /// Stages a value. `nil` stages the removal of the stored value.
     func setValue(_ value: Any?, forKey key: String) {
-        pendingChanges[key] = value
-        // Notify listeners that pending settings have changed so UI (Apply button) can enable
-        // Use notification for UI-only state that doesn't affect settings persistence
-        NotificationCenter.default.post(name: .pendingSettingsDidChange, object: nil)
+        pendingChanges[key] = value.map { .set($0) } ?? .remove
+        notifyChanged()
     }
 
+    /// Stages the removal of the stored value, returning the setting to its default.
+    func removeValue(forKey key: String) {
+        setValue(nil, forKey: key)
+    }
+
+    /// The staged value, or `nil` when nothing (or a removal) is staged.
     func getValue(forKey key: String) -> Any? {
-        pendingChanges[key]
+        guard case .set(let value)? = pendingChanges[key] else { return nil }
+        return value
     }
 
-    func bool(forKey key: String) -> Bool {
-        if let pending = pendingChanges[key] as? Bool {
-            return pending
+    /// The value the setting will have after Apply.
+    func effectiveValue(forKey key: String) -> Any? {
+        switch pendingChanges[key] {
+        case .set(let value): return value
+        case .remove: return nil
+        case nil: return settingsStore.value(forKey: key)
         }
-        return settingsStore.value(forKey: key) as? Bool ?? false
     }
 
-    func string(forKey key: String) -> String? {
-        if let pending = pendingChanges[key] as? String {
-            return pending
-        }
-        return settingsStore.value(forKey: key) as? String
+    func bool(for key: UserDefaults.Keys) -> Bool {
+        effectiveValue(forKey: key.rawValue) as? Bool ?? key.defaultBoolValue
+    }
+
+    func string(for key: UserDefaults.Keys) -> String? {
+        effectiveValue(forKey: key.rawValue) as? String
+    }
+
+    func int(for key: UserDefaults.Keys) -> Int? {
+        effectiveValue(forKey: key.rawValue) as? Int
     }
 
     func applyChanges() {
-        let changedKeys = Set(pendingChanges.keys)
-
-        for (key, value) in pendingChanges {
-            settingsStore.setValue(value, forKey: key)
-        }
+        let changes = pendingChanges
         pendingChanges.removeAll()
-
-        // Note: All settings-related notifications are now handled through the SettingsStore delegate pattern
-        // SettingsStore automatically notifies delegates of changes. See SettingsStore.swift for delegation methods.
-        // Legacy notifications are kept for backward compatibility but should be migrated to delegates.
-        
-        // For UI-critical settings that need immediate updates, SettingsStore delegates are preferred:
-        // - showFileExtensions → settingsStore(_:showFileExtensionsDidChange:)
-        // - enableEasySelect → settingsStore(_:easySelectDidChange:)
-        // - accentColor → settingsStoreDidUpdateAccentColor(_:)
-        // - windowControls → Consider adding delegate method for appearance changes
-        // - folderColor → settingsStoreDidUpdateGlobalFolderColor(_:)
-        // - toolbar settings → Consider adding delegate method or using ToolbarCoordinator
-        
-        if changedKeys.contains(UserDefaults.Keys.showFileExtensions.rawValue) {
-            NotificationCenter.default.post(name: .showFileExtensionsDidChangeNotification, object: nil)
+        settingsStore.performBatchUpdates {
+            for (key, change) in changes {
+                switch change {
+                case .set(let value): settingsStore.setValue(value, forKey: key)
+                case .remove: settingsStore.removeValue(forKey: key)
+                }
+            }
         }
-        if changedKeys.contains(UserDefaults.Keys.enableEasySelect.rawValue) {
-            NotificationCenter.default.post(name: .easySelectDidChangeNotification, object: nil)
-        }
-        if changedKeys.contains(UserDefaults.Keys.accentColor.rawValue) {
-            NotificationCenter.default.post(name: .accentColorDidChangeNotification, object: nil)
-        }
-        if changedKeys.contains(UserDefaults.Keys.useGrayscaleWindowControls.rawValue) {
-            NotificationCenter.default.post(name: .didChangeWindowControlAppearance, object: nil)
-        }
-        if changedKeys.contains(UserDefaults.Keys.globalFolderColor.rawValue) {
-            NotificationCenter.default.post(name: .globalFolderColorDidChangeNotification, object: nil)
-        }
-        if !changedKeys.isDisjoint(with: [
-            UserDefaults.Keys.showBackForwardButtons.rawValue,
-            UserDefaults.Keys.showViewModeButton.rawValue,
-            UserDefaults.Keys.showHiddenFilesButton.rawValue,
-            UserDefaults.Keys.showSplitButtons.rawValue,
-            UserDefaults.Keys.showPreviewPaneButton.rawValue,
-            UserDefaults.Keys.showNewFolderButton.rawValue,
-            UserDefaults.Keys.showSortButton.rawValue
-        ]) {
-            NotificationCenter.default.post(name: .toolbarSettingsDidChangeNotification, object: nil)
-        }
+        notifyChanged()
     }
 
     func cancelChanges() {
+        guard hasChanges() else { return }
         pendingChanges.removeAll()
+        notifyChanged()
     }
 
     func hasChanges() -> Bool {
         !pendingChanges.isEmpty
+    }
+
+    private func notifyChanged() {
+        NotificationCenter.default.post(name: .pendingSettingsDidChange, object: self)
     }
 }

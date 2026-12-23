@@ -65,19 +65,3 @@ class AccentPopUpButton: NSPopUpButton {
         self.init(frame: frameRect, pullsDown: false)
     }
 }
-
-/// Extension to NSButton for convenience creation of accent-colored checkboxes
-extension NSButton {
-    static func accentCheckbox(title: String, target: AnyObject?, action: Selector?) -> NSButton {
-        let checkbox = AccentCheckbox(title: title, target: target, action: action)
-        return checkbox
-    }
-}
-
-/// Extension to NSPopUpButton for convenience creation
-extension NSPopUpButton {
-    static func accentPopUpButton(frame: NSRect = .zero, pullsDown: Bool = false) -> AccentPopUpButton {
-        let popup = AccentPopUpButton(frame: frame, pullsDown: pullsDown)
-        return popup
-    }
-}

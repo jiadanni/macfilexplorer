@@ -372,7 +372,7 @@ final class PermissionsSettingsViewController: NSViewController {
     @objc private func showRevokeHelp(_ sender: NSButton) {
         let alert = NSAlert()
         alert.messageText = "How to Revoke Directory Access"
-        alert.informativeText = "To revoke a granted folder:\n\n1) Open Settings → Permissions → Granted Directory Access.\n2) Find the folder and click 'Remove' to revoke access.\n\nAlternatively, you can remove saved entries by deleting the keys in your preferences plist (not recommended unless you know what you're doing):\ndefaults write com.macfileexplorer.app grantedDirectoriesPaths -array\ndefaults write com.macfileexplorer.app grantedDirectoryBookmarks -array\n\nAfter removing entries, restart the app to apply changes."
+        alert.informativeText = "To revoke a granted folder:\n\n1) Open Settings → Permissions → Granted Directory Access.\n2) Find the folder and click 'Remove' to revoke access.\n\nAlternatively, you can remove saved entries by deleting the keys in your preferences plist (not recommended unless you know what you're doing):\ndefaults write com.macfileexplorer.app grantedDirectories -array\ndefaults write com.macfileexplorer.app grantedDirectoryBookmarks -array\n\nAfter removing entries, restart the app to apply changes."
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }

@@ -25,7 +25,7 @@ class MockSettingsStore: SettingsStoreProtocol {
     var showFolderSizes: Bool = false
 
     // MARK: - Tabs Settings
-    var restoreTabsOnReopen: Bool = true
+    var restoreTabsOnReopen: Bool = false
 
     // MARK: - Sidebar Settings
     var showFavorites: Bool = true
