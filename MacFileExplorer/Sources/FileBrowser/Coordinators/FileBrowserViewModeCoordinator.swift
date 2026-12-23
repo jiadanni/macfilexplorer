@@ -3,6 +3,7 @@ import Cocoa
 /// Handles view-mode setup and switching for FileBrowserViewController.
 /// Uses a serial dispatch queue to ensure thread-safe, ordered view mode transitions
 /// without blocking the main thread.
+@MainActor
 final class FileBrowserViewModeCoordinator {
     private weak var owner: FileBrowserViewController?
     
@@ -115,51 +116,13 @@ final class FileBrowserViewModeCoordinator {
             NSLayoutConstraint.activate(owner.activeConstraints)
         }
 
-        configureCollectionViewLayout(for: viewMode, collectionView: collectionView)
+        collectionView.collectionViewLayout = FileBrowserDisplayController.layout(for: viewMode, zoomLevel: owner.zoomLevel)
 
         collectionView.reloadData()
 
         Task { @MainActor [weak owner] in
             guard let owner else { return }
             owner.view.window?.makeFirstResponder(owner.view)
-        }
-    }
-
-    private func configureCollectionViewLayout(for viewMode: ViewMode, collectionView: NSCollectionView) {
-        guard let owner = owner else { return }
-        if viewMode == .windowsList {
-            let flowLayout = NSCollectionViewFlowLayout()
-            let baseWidth: CGFloat = 150
-            let baseHeight: CGFloat = 20
-            let baseLineSpacing: CGFloat = 2
-            let baseInteritemSpacing: CGFloat = 10
-            flowLayout.itemSize = NSSize(width: baseWidth * owner.zoomLevel, height: baseHeight * owner.zoomLevel)
-            flowLayout.sectionInset = NSEdgeInsets(top: 5, left: 5, bottom: 5, right: 5)
-            flowLayout.minimumLineSpacing = baseLineSpacing * owner.zoomLevel
-            flowLayout.minimumInteritemSpacing = baseInteritemSpacing * owner.zoomLevel
-            flowLayout.scrollDirection = .horizontal
-            collectionView.collectionViewLayout = flowLayout
-            owner.freeFormLayout = nil
-        } else {
-            if let freeFormLayout = owner.freeFormLayout {
-                let baseWidth: CGFloat = 110
-                let baseHeight: CGFloat = 130
-                let baseSpacing: CGFloat = 10
-                freeFormLayout.itemSize = NSSize(width: baseWidth * owner.zoomLevel, height: baseHeight * owner.zoomLevel)
-                freeFormLayout.gridSpacing = baseSpacing * owner.zoomLevel
-                freeFormLayout.invalidateLayout()
-            } else {
-                let flowLayout = NSCollectionViewFlowLayout()
-                let baseWidth: CGFloat = 110
-                let baseHeight: CGFloat = 130
-                let baseSpacing: CGFloat = 10
-                flowLayout.itemSize = NSSize(width: baseWidth * owner.zoomLevel, height: baseHeight * owner.zoomLevel)
-                flowLayout.sectionInset = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
-                flowLayout.minimumLineSpacing = baseSpacing * owner.zoomLevel
-                flowLayout.minimumInteritemSpacing = baseSpacing * owner.zoomLevel
-                flowLayout.scrollDirection = .vertical
-                collectionView.collectionViewLayout = flowLayout
-            }
         }
     }
 
@@ -252,11 +215,6 @@ final class FileBrowserViewModeCoordinator {
         let doubleClickGesture = NSClickGestureRecognizer(target: owner, action: #selector(FileBrowserViewController.handleCollectionViewDoubleClick(_:)))
         doubleClickGesture.numberOfClicksRequired = 2
         collectionView.addGestureRecognizer(doubleClickGesture)
-
-        let panGesture = NSPanGestureRecognizer(target: owner, action: #selector(FileBrowserViewController.handleIconDrag(_:)))
-        panGesture.delegate = owner
-        panGesture.delaysPrimaryMouseButtonEvents = false
-        collectionView.addGestureRecognizer(panGesture)
     }
 
     private func setupBrowserView() {

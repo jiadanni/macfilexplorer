@@ -1,9 +1,10 @@
 import Cocoa
 
 extension FileBrowserViewController: FileBrowserNavigationCoordinatorDelegate {
-    func navigationCoordinator(_ coordinator: FileBrowserNavigationCoordinator, didRequestLoad url: URL, isSearch: Bool) {
-        debugLog("FileBrowserViewController: loadDirectory - Loading URL: \(url.path)")
-        dataSource.navigate(to: url, isSearch: isSearch)
+    func navigationCoordinator(_ coordinator: FileBrowserNavigationCoordinator, didRequestLoad url: URL) {
+        // The data source drops its search when the folder changes; keep the field in step.
+        toolbarViewController?.clearSearchField()
+        dataSource.navigate(to: url)
     }
 
     func navigationCoordinator(_ coordinator: FileBrowserNavigationCoordinator, didUpdateState state: NavigationState) {

@@ -5,7 +5,7 @@ import Cocoa
 /// Extracted from FileBrowserViewController to isolate navigation complexity.
 protocol FileBrowserNavigationCoordinatorDelegate: AnyObject {
     var currentDirectory: URL { get }
-    func navigationCoordinator(_ coordinator: FileBrowserNavigationCoordinator, didRequestLoad url: URL, isSearch: Bool)
+    func navigationCoordinator(_ coordinator: FileBrowserNavigationCoordinator, didRequestLoad url: URL)
     func navigationCoordinator(_ coordinator: FileBrowserNavigationCoordinator, didUpdateState state: NavigationState)
 }
 
@@ -20,9 +20,9 @@ final class FileBrowserNavigationCoordinator: NSObject, NavigationManagerDelegat
         navigationManager.delegate = self
     }
 
-    func loadDirectory(_ url: URL, addToHistory: Bool = true, isSearch: Bool = false) {
+    func loadDirectory(_ url: URL, addToHistory: Bool = true) {
         navigationManager.navigate(to: url, addToHistory: addToHistory)
-        delegate?.navigationCoordinator(self, didRequestLoad: url, isSearch: isSearch)
+        delegate?.navigationCoordinator(self, didRequestLoad: url)
     }
 
     func navigateToParent() {
@@ -34,19 +34,19 @@ final class FileBrowserNavigationCoordinator: NSObject, NavigationManagerDelegat
 
     func goBack() {
         if let previousURL = navigationManager.goBack() {
-            delegate?.navigationCoordinator(self, didRequestLoad: previousURL, isSearch: false)
+            delegate?.navigationCoordinator(self, didRequestLoad: previousURL)
         }
     }
 
     func goForward() {
         if let nextURL = navigationManager.goForward() {
-            delegate?.navigationCoordinator(self, didRequestLoad: nextURL, isSearch: false)
+            delegate?.navigationCoordinator(self, didRequestLoad: nextURL)
         }
     }
 
     func navigateToHistoryIndex(_ index: Int) {
         if let url = navigationManager.navigateToHistoryIndex(index) {
-            delegate?.navigationCoordinator(self, didRequestLoad: url, isSearch: false)
+            delegate?.navigationCoordinator(self, didRequestLoad: url)
         }
     }
 

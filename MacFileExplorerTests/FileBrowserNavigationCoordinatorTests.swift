@@ -75,7 +75,7 @@ class MockNavigationDelegate: FileBrowserNavigationCoordinatorDelegate {
     var didUpdateStateCalled = false
     var lastState: NavigationState?
 
-    func navigationCoordinator(_ coordinator: FileBrowserNavigationCoordinator, didRequestLoad url: URL, isSearch: Bool) {
+    func navigationCoordinator(_ coordinator: FileBrowserNavigationCoordinator, didRequestLoad url: URL) {
         requestedURL = url
     }
 

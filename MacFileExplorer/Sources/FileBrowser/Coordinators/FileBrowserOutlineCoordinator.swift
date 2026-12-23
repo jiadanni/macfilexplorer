@@ -5,6 +5,7 @@ protocol FileBrowserOutlineCoordinatorDelegate: AnyObject {
     var showsHiddenFiles: Bool { get }
     var shortDateFormatter: DateFormatter { get }
     var settings: SettingsStoreProtocol { get }
+    var folderSizeLoader: FolderSizeLoader { get }
     func fileBrowserDidBecomeActive()
     func didSelectFile(_ item: FileItem?)
 }
@@ -75,13 +76,18 @@ final class FileBrowserOutlineCoordinator: NSObject, NSOutlineViewDataSource, NS
         case AppConfig.ColumnID.type:
             value = fileItem.kind
         case AppConfig.ColumnID.size:
+            if settings.showFolderSizes, fileItem.isDirectory, fileItem.size == 0 {
+                delegate?.folderSizeLoader.requestSize(of: fileItem) { [weak outlineView] in
+                    outlineView?.reloadItem(fileItem)
+                }
+            }
             // Folders without a computed size show an em dash rather than "Zero KB"
             value = fileItem.isDirectory && fileItem.size == 0
                 ? "—"
                 : ByteCountFormatter.string(fromByteCount: fileItem.size, countStyle: .file)
         case AppConfig.ColumnID.dateCreated:
             value = fileItem.creationDate.map { dateFormatter.string(from: $0) } ?? ""
-        case "TagsColumn":
+        case AppConfig.ColumnID.tags:
             value = fileItem.tags.joined(separator: ", ")
         default:
             value = fileItem.displayName(showExtensions: showExtensions)

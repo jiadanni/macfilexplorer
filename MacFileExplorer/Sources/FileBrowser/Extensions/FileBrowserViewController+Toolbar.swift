@@ -7,18 +7,22 @@ extension FileBrowserViewController: ToolbarDelegate {
     // MARK: - Navigation
     
     func toolbarDidRequestBack() {
+        fileBrowserDidBecomeActive()
         navigationCoordinator.goBack()
     }
 
     func toolbarDidRequestForward() {
+        fileBrowserDidBecomeActive()
         navigationCoordinator.goForward()
     }
 
     func toolbarDidRequestNavigate(to url: URL) {
+        fileBrowserDidBecomeActive()
         navigationCoordinator.loadDirectory(url)
     }
 
     func toolbarDidRequestNavigateToHistoryIndex(_ index: Int) {
+        fileBrowserDidBecomeActive()
         navigationCoordinator.navigateToHistoryIndex(index)
     }
 
@@ -32,13 +36,9 @@ extension FileBrowserViewController: ToolbarDelegate {
     }
 
     func toolbarDidChangeSortColumn(_ column: String, ascending: Bool) {
-        sortColumn = column
-        sortAscending = ascending
+        dataSource.setSort(column: column, ascending: ascending)
+        dataSource.persistSortPreferences()
         syncSortDisplay()
-
-        var prefs = settings.folderSortPreferences
-        prefs[currentDirectory.path] = "\(column)|\(ascending ? "asc" : "desc")"
-        settings.folderSortPreferences = prefs
     }
 
     func toolbarDidToggleHiddenFiles(show: Bool) {

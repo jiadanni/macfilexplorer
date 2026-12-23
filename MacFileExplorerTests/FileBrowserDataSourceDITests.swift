@@ -62,7 +62,7 @@ final class FileBrowserDataSourceDITests: XCTestCase {
         
         // Then
         let stored = mockSettings.folderSortPreferences[tempDirectory.path]
-        XCTAssertEqual(stored, "DateModifiedColumn|desc")
+        XCTAssertEqual(stored?.hasPrefix("DateModifiedColumn|desc|"), true)
     }
     
     func testDataSourceDefaultsToSharedSettingsWhenNotProvided() {

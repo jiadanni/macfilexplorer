@@ -154,8 +154,16 @@ class FileIconItem: NSCollectionViewItem, SelectableItemViewDelegate {
     }
 
     @objc private func checkboxToggled(_ sender: NSButton) {
-        // Toggle selection when checkbox is clicked
-        isSelected = (sender.state == .on)
+        // The collection view owns the selection; setting `isSelected` alone would only repaint
+        // this item, and actions would still apply to whatever was selected before.
+        guard let collectionView, let indexPath = collectionView.indexPath(for: self) else { return }
+        if sender.state == .on {
+            collectionView.selectionIndexPaths.insert(indexPath)
+            collectionView.delegate?.collectionView?(collectionView, didSelectItemsAt: [indexPath])
+        } else {
+            collectionView.selectionIndexPaths.remove(indexPath)
+            collectionView.delegate?.collectionView?(collectionView, didDeselectItemsAt: [indexPath])
+        }
     }
 
     private func updateFontSize() {

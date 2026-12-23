@@ -224,33 +224,7 @@ class FileItem: Hashable, @unchecked Sendable {
             
             // If it's a symbolic link (Google Drive File Stream uses symlinks), resolve it
             if let isSymlink = resourceValues.isSymbolicLink, isSymlink {
-                // Resolve symlink using standardized URL resolution
-                let resolvedURL = url.resolvingSymlinksInPath()
-                var symlinkIsDir: ObjCBool = false
-                if FileManager.default.fileExists(atPath: resolvedURL.path, isDirectory: &symlinkIsDir) {
-                    detectedAsDirectory = symlinkIsDir.boolValue
-                } else {
-                    // Fallback: single-level resolution only
-                    do {
-                        let destination = try FileManager.default.destinationOfSymbolicLink(atPath: url.path)
-                        var symlinkIsDir: ObjCBool = false
-
-                        let resolvedPath: String
-                        if destination.hasPrefix("/") {
-                            resolvedPath = destination
-                        } else {
-                            let parentURL = url.deletingLastPathComponent()
-                            let resolvedURL = parentURL.appendingPathComponent(destination).standardizedFileURL
-                            resolvedPath = resolvedURL.path
-                        }
-
-                        // Only check if resolved path exists, don't follow further symlinks
-                        FileManager.default.fileExists(atPath: resolvedPath, isDirectory: &symlinkIsDir)
-                        detectedAsDirectory = symlinkIsDir.boolValue
-                    } catch {
-                        debugLog("Warning: Failed to resolve symlink at \(url.path): \(error)")
-                    }
-                }
+                detectedAsDirectory = Self.targetIsDirectory(url)
             }
             
             // Packages are treated as files unless they're also directories
@@ -296,6 +270,11 @@ class FileItem: Hashable, @unchecked Sendable {
             detectedAsDirectory = false
         }
 
+        // Resource values describe the link itself, not what it points to.
+        if resourceValues.isSymbolicLink == true {
+            detectedAsDirectory = Self.targetIsDirectory(url)
+        }
+
         if let tagNames = resourceValues.tagNames {
             self.tags = tagNames
         }
@@ -310,6 +289,12 @@ class FileItem: Hashable, @unchecked Sendable {
         } else {
             self.fileType = url.pathExtension.uppercased()
         }
+    }
+
+    /// Follows links, so a link to a folder counts as a folder. A broken link does not.
+    private static func targetIsDirectory(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     // MARK: - Dependency Injection
@@ -520,11 +505,7 @@ class FileItem: Hashable, @unchecked Sendable {
             return true
         } catch let error as NSError {
             // Log the error with more detail for debugging
-            debugLog("❌ Error loading children for \(url.path):")
-            debugLog("  Error code: \(error.code)")
-            debugLog("  Error domain: \(error.domain)")
-            debugLog("  Error description: \(error.localizedDescription)")
-            debugLog("  User info: \(error.userInfo)")
+            logError("Listing a folder failed", detail: "\(url.path): \(error) \(error.userInfo)")
 
             // For Google Drive and other cloud storage, try alternative approach
             if isGoogleDrive {
@@ -557,7 +538,7 @@ class FileItem: Hashable, @unchecked Sendable {
             children = []
             return false
         } catch {
-            debugLog("❌ Unexpected error loading children for \(url.path): \(error)")
+            logError("Listing a folder failed", detail: "\(url.path): \(error)")
             errorHandler?("An unexpected error occurred while opening '\(name)'.")
             children = []
             return false
@@ -676,7 +657,7 @@ class FileItem: Hashable, @unchecked Sendable {
         return totalSize
     }
 
-    static func calculateDirectorySize(at url: URL) -> Int64 {
+    static func calculateDirectorySize(at url: URL, isCancelled: () -> Bool = { false }) -> Int64 {
         var totalSize: Int64 = 0
         let fileManager = FileManager.default
         
@@ -687,6 +668,7 @@ class FileItem: Hashable, @unchecked Sendable {
         }
         
         for case let fileURL as URL in enumerator {
+            if isCancelled() { break }
             do {
                 let resourceValues = try fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileAllocatedSizeKey, .totalFileAllocatedSizeKey])
                 

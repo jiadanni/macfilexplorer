@@ -1,6 +1,7 @@
 import XCTest
 @testable import MacFileExplorer
 
+@MainActor
 class FileBrowserViewModeCoordinatorTests: XCTestCase {
     var fileBrowserVC: FileBrowserViewController!
     var sut: FileBrowserViewModeCoordinator!

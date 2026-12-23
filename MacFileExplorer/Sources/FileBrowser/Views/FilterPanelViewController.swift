@@ -23,6 +23,34 @@ class FilterPanelViewController: NSViewController {
     private var dateMinCheckbox: NSButton!
     private var dateMaxCheckbox: NSButton!
 
+    /// Units offered for sizes, in the order of the pop-up menu.
+    enum SizeUnit: Int, CaseIterable {
+        case kilobytes, megabytes, gigabytes
+
+        var bytes: Int64 {
+            switch self {
+            case .kilobytes: return 1 << 10
+            case .megabytes: return 1 << 20
+            case .gigabytes: return 1 << 30
+            }
+        }
+
+        /// The largest unit that shows every value as a whole number.
+        static func best(for sizes: [Int64]) -> SizeUnit {
+            guard !sizes.isEmpty else { return .megabytes }
+            return allCases.last { unit in sizes.allSatisfy { $0 % unit.bytes == 0 } } ?? .kilobytes
+        }
+
+        /// Bytes for a typed value, or nil if it is not a usable number.
+        func byteCount(of text: String) -> Int64? {
+            guard let value = Int64(text.trimmingCharacters(in: .whitespaces)), value >= 0 else { return nil }
+            let (result, overflow) = value.multipliedReportingOverflow(by: bytes)
+            return overflow ? nil : result
+        }
+    }
+
+    private lazy var initialSizeUnit = SizeUnit.best(for: [currentFilter.sizeMin, currentFilter.sizeMax].compactMap { $0 })
+
     private var fileTypeOptions: [(title: String, extensions: [String])] {
         [
             (L10n.text("All Files"), ["*"]),
@@ -147,7 +175,7 @@ class FilterPanelViewController: NSViewController {
         sizeMinField.placeholderString = L10n.text("No minimum")
         sizeMinField.setAccessibilityLabel(L10n.text("Minimum size value"))
         if let min = currentFilter.sizeMin {
-            sizeMinField.stringValue = "\(min / 1024)" // Display in KB
+            sizeMinField.stringValue = "\(min / initialSizeUnit.bytes)"
         }
         minContainer.addSubview(minLabel)
         minContainer.addSubview(sizeMinField)
@@ -175,7 +203,7 @@ class FilterPanelViewController: NSViewController {
         sizeMaxField.placeholderString = L10n.text("No maximum")
         sizeMaxField.setAccessibilityLabel(L10n.text("Maximum size value"))
         if let max = currentFilter.sizeMax {
-            sizeMaxField.stringValue = "\(max / 1024)" // Display in KB
+            sizeMaxField.stringValue = "\(max / initialSizeUnit.bytes)"
         }
         maxContainer.addSubview(maxLabel)
         maxContainer.addSubview(sizeMaxField)
@@ -197,7 +225,7 @@ class FilterPanelViewController: NSViewController {
         sizeUnitPopup = AccentPopUpButton()
         sizeUnitPopup.translatesAutoresizingMaskIntoConstraints = false
         sizeUnitPopup.addItems(withTitles: [L10n.text("KB"), L10n.text("MB"), L10n.text("GB")])
-        sizeUnitPopup.selectItem(at: 1) // Default to MB
+        sizeUnitPopup.selectItem(at: initialSizeUnit.rawValue)
         sizeUnitPopup.setAccessibilityLabel(L10n.text("Size unit"))
         stackView.addArrangedSubview(sizeUnitPopup)
     }
@@ -326,20 +354,9 @@ class FilterPanelViewController: NSViewController {
         }
         
         // Collect size filters
-        let multiplier: Int64
-        switch sizeUnitPopup.indexOfSelectedItem {
-        case 0: multiplier = 1024 // KB
-        case 1: multiplier = 1024 * 1024 // MB
-        case 2: multiplier = 1024 * 1024 * 1024 // GB
-        default: multiplier = 1024
-        }
-        
-        if !sizeMinField.stringValue.isEmpty, let min = Int64(sizeMinField.stringValue) {
-            newFilter.sizeMin = min * multiplier
-        }
-        if !sizeMaxField.stringValue.isEmpty, let max = Int64(sizeMaxField.stringValue) {
-            newFilter.sizeMax = max * multiplier
-        }
+        let unit = SizeUnit(rawValue: sizeUnitPopup.indexOfSelectedItem) ?? .kilobytes
+        newFilter.sizeMin = unit.byteCount(of: sizeMinField.stringValue)
+        newFilter.sizeMax = unit.byteCount(of: sizeMaxField.stringValue)
         
         // Collect date filters
         if dateMinCheckbox.state == .on {
