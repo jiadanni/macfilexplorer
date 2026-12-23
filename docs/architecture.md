@@ -6,15 +6,18 @@
 - Avoid direct controller references except for ownership (presented/pushed controllers or injected services).
 
 ## Current delegate surface (sampling)
-- SplitViewControllerDelegate, SplitPaneViewControllerDelegate, TabBarControllerDelegate, FileBrowserDelegate, SidebarDelegate, TerminalViewControllerDelegate, ToolbarDelegate, StartViewControllerDelegate, StorageListViewDelegate, ViewOptionsDelegate.
-- Action item: consolidate where multiple delegates overlap, and prefer a single delegate per VC.
+- SplitViewControllerDelegate, SplitPaneViewControllerDelegate, TabBarControllerDelegate, FileBrowserDelegate, SidebarDelegate, TerminalViewControllerDelegate, ToolbarDelegate, StartViewControllerDelegate, StorageListViewDelegate.
+- Prefer a single delegate per view controller.
 
-## Refactor plan (incremental)
-1) Normalize the File Browser stack: keep `FileBrowserViewController` as coordinator; push listing/filtering into `FileBrowserDataSource`, selection into `FileBrowserSelectionManager`, drag/drop into `FileBrowserDragDropHandler`, and context menus into `FileBrowserContextMenuProvider`.
-2) Sidebar/Toolbar: split data/build vs. UI handling; keep one delegate to the parent.
-3) Settings: break into category VCs with one coordinator and a single delegate up; drop notifications for parent→child traffic.
-4) Notifications: audit `NotificationNames.swift`, keep only global events; migrate local interactions to delegates.
+## File browser
+`FileBrowserViewController` owns the pane and delegates to focused parts: listing and filtering in `FileBrowserDataSource`, selection in `FileBrowserSelectionManager`, drag and drop in `FileBrowserDragDropHandler`, context menus in `FileBrowserContextMenuProvider`, and UI state in the coordinators under `FileBrowser/Coordinators/`. See [ADR-001](ADR-001-CoordinatorPattern.md).
+
+## Terminal
+- `PTYSession` owns the pseudo-terminal descriptor. It reads with backpressure (a slow view pauses the program instead of losing output), writes in order on its own queue, and closes the descriptor only after queued writes have run.
+- `TerminalViewController` drains a bounded amount per main-thread pass, so the interface stays responsive during a flood. It holds the line being typed; the shell receives it on Return.
+- The managed `mfe-integration.zsh` reports prompt state through OSC 133 markers that carry a per-session secret, and provides the Tab-completion widget. Completion and folder sync during later prompts need zsh; other shells run commands but do not report their state.
+- `TerminalVisibilityCoordinator` owns panel visibility. A folder passed by "Open in Terminal" is used once; otherwise the terminal follows the active tab.
 
 ## State management
-- Wrap UserDefaults access behind a `SettingsStore` (typed accessors, single source of truth).
-- Consider an `AppState` owner (in AppDelegate/root coordinator) for shared runtime state to reduce singleton sprawl.
+- `SettingsStore` wraps `UserDefaults` with typed accessors and is the single source of truth for preferences.
+- Conventions for injection, ownership and naming are in [CONVENTIONS.md](CONVENTIONS.md).

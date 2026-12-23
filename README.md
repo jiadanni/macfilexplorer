@@ -11,7 +11,7 @@ A native macOS file explorer application built with Swift that combines the fami
 - Resizable and reorderable columns
 - File type descriptions (e.g., "PDF Document", "JPEG Image")
 
-### �️ Navigation & Organization
+### 🧭 Navigation & Organization
 - **Sidebar & Favorites**: Quick access to favorite locations and drives
 - **Split View with Tabs**: Browse multiple directories simultaneously
 - **Start Dashboard**: Quick actions, recent locations, and storage overview
@@ -25,14 +25,13 @@ A native macOS file explorer application built with Swift that combines the fami
 
 ### 💻 Integrated Terminal Panel
 - Built-in terminal that automatically tracks the current directory
-- Toggle visibility with keyboard shortcut (Ctrl + `)
+- Toggle visibility with a keyboard shortcut (Cmd + `)
+- Tab completion in zsh, with candidates listed above the prompt
 - Full command execution support
 - Command history navigation
 
 ### 🎨 Customization & Settings
 - Comprehensive Settings window (Appearance, Context Menu, Terminal, Toolbar, etc.)
-- **Bulk Folder Color Customization**: Select and colorize folders custom colors
-- Colors are preserved across app restarts
 
 ## Requirements
 
@@ -185,18 +184,13 @@ After building, verify the app works correctly:
    - Check for alternating row colors
 
 3. **Test terminal panel:**
-   - Press `Ctrl + `` - terminal panel should appear at bottom
+   - Press ``Cmd + ` `` - terminal panel should appear at bottom
    - Type `pwd` - should show current directory
    - Terminal should update when you navigate folders
 
 4. **Test tabs:**
    - Press `Cmd + T` - new tab should open
    - Navigate to different directories in each tab
-
-5. **Test folder colors:**
-   - Select a folder
-   - Press `Shift + Cmd + C`
-   - Choose a color - folder icon should change color
 
 ### Installing for Daily Use
 
@@ -241,9 +235,20 @@ open /Applications/MacFileExplorer.app
 |----------|--------|
 | `Cmd + T` | New Tab |
 | `Cmd + W` | Close Tab |
-| `Ctrl + `` | Toggle Terminal Panel |
-| `Shift + Cmd + C` | Change Folder Colors |
+| `Shift + Cmd + W` | Close Window |
+| `Cmd + F` | Find in the current folder |
+| `Cmd + [` / `Cmd + ]` | Back / Forward |
+| `Shift + Cmd + H` | Go to Home |
+| `Shift + Cmd + L` | Go to Downloads |
+| `Cmd + K` | Connect to Server |
+| `Cmd + 1` / `3` / `4` / `5` | View as List / Icons / Columns / Windows List |
+| `Shift + Cmd + .` | Show or Hide Hidden Files |
+| `Cmd + P` | Show or Hide Preview Pane |
+| ``Cmd + ` `` | Toggle Terminal Panel |
+| `Cmd + ,` | Preferences |
 | `Cmd + Q` | Quit Application |
+
+Other locations in the Go menu have shortcuts too; choose which appear in Settings > Go Menu.
 
 ### Navigation
 
@@ -251,13 +256,6 @@ open /Applications/MacFileExplorer.app
 - **Double-click** a file to open it with the default application
 - Use the **terminal** to navigate with `cd` commands
 - The terminal automatically updates when you navigate in the file browser
-
-### Changing Folder Colors
-
-1. Select one or more folders in the file browser
-2. Press `Shift + Cmd + C` or use View > Change Folder Colors...
-3. Choose a color from the system color picker
-4. The selected folders will display in the chosen color
 
 ## Project Structure
 
@@ -283,13 +281,22 @@ macfilexplorer/
 │   └── Supporting Files/                  # Info.plist and MacFileExplorer.entitlements
 ├── MacFileExplorerTests/                  # Unit and integration test suite
 ├── docs/                                  # Architecture, conventions, ADRs, and reviews
-├── tools/                                 # Project inspection and maintenance helpers
+├── tools/                                 # Project inspection and maintenance helpers (see below)
 ├── build-and-run.sh                       # Debug build and launch helper
 ├── run-tests.sh                           # Unit test runner (swift test wrapper)
 ├── install-release.sh                     # Release build, signing/notarization, and atomic install
 ├── LICENSE                                # MIT License
 └── README.md                              # Project documentation
 ```
+
+### Maintenance tools
+
+| Script | Purpose |
+|--------|---------|
+| `tools/inspect_project.rb` | Inspect the Xcode project file (install gems from `tools/Gemfile` first) |
+| `tools/remove_missing_files.rb` | Remove references to files that no longer exist from the Xcode project |
+| `tools/check_settings.py` | Compare `SettingsStoreProtocol` with `SettingsStore`; run from the repository root |
+| `tools/print_bookmarks.swift` | Print bookmark data stored in the app's preferences; read-only |
 
 ## Architecture
 
@@ -312,7 +319,7 @@ macfilexplorer/
 - **NSTabView**: Tab management
 - **Process**: Terminal command execution
 - **DispatchSource**: File system monitoring
-- **UserDefaults**: Color preferences persistence
+- **UserDefaults**: Preferences
 
 ## Customization
 
@@ -361,17 +368,9 @@ If terminal commands fail:
 2. Verify that `/bin/zsh` exists on your system
 3. Check Console.app for error messages
 
-### Folder Colors Not Persisting
-
-If folder colors reset:
-1. Check app has permission to write to UserDefaults
-2. Verify the app isn't being terminated unexpectedly
-3. Look for UserDefaults errors in Console.app
-
 ## Contributing
 
 Contributions are welcome! Areas for improvement:
-- Column view mode (like Finder)
 - Icon view mode refinements
 - More terminal features (colors, custom shell selection)
 - Additional visual themes
