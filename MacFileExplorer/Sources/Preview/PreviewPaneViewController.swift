@@ -8,6 +8,26 @@ enum PreviewPanePosition {
     case hidden
 }
 
+/// One background load. Content is handed over once and never shared, hence unchecked.
+private struct PreviewLoadJob: @unchecked Sendable {
+    struct Loaded: @unchecked Sendable {
+        let isRegularFile: Bool
+        let content: Any?
+    }
+
+    let handler: PreviewHandler
+    let file: FileItem
+
+    func run() -> Loaded {
+        // Opening a pipe would wait for ever for a writer, so check before any framework does.
+        var info = stat()
+        guard stat(file.url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+            return Loaded(isRegularFile: false, content: nil)
+        }
+        return Loaded(isRegularFile: true, content: handler.loadContent(for: file))
+    }
+}
+
 class PreviewPaneViewController: NSViewController {
 
     /// Injected settings store for display preferences
@@ -35,6 +55,13 @@ class PreviewPaneViewController: NSViewController {
     ]
     
     private var currentHandler: PreviewHandler?
+    private var loadTask: Task<Void, Never>?
+    /// Moving quickly through a list should not start a load for every row passed.
+    private static let loadDelayNanoseconds: UInt64 = 100_000_000
+
+    deinit {
+        loadTask?.cancel()
+    }
     
     var position: PreviewPanePosition = .right {
         didSet { updateLayoutForPosition() }
@@ -149,7 +176,10 @@ class PreviewPaneViewController: NSViewController {
             contentScrollView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             contentScrollView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
             contentScrollView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
-            contentScrollView.bottomAnchor.constraint(equalTo: quickActionsView.topAnchor)
+            contentScrollView.bottomAnchor.constraint(equalTo: quickActionsView.topAnchor),
+
+            contentView.widthAnchor.constraint(equalTo: contentScrollView.widthAnchor),
+            contentView.heightAnchor.constraint(greaterThanOrEqualTo: contentScrollView.heightAnchor)
         ])
     }
     
@@ -186,33 +216,47 @@ class PreviewPaneViewController: NSViewController {
         
         titleLabel.stringValue = fileItem.displayName(showExtensions: settings.showFileExtensions)
         
-        // Find handler
         guard let handler = handlers.first(where: { $0.canHandle(fileItem) }) else { return }
+        guard handler.readsFile else {
+            show(handler, for: fileItem, content: nil)
+            return
+        }
+
+        let job = PreviewLoadJob(handler: handler, file: fileItem)
+        loadTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.loadDelayNanoseconds)
+            guard !Task.isCancelled else { return }
+            let loaded = await Task.detached(priority: .userInitiated) { job.run() }.value
+            guard !Task.isCancelled, let self else { return }
+            if loaded.isRegularFile {
+                self.show(job.handler, for: job.file, content: loaded.content)
+            } else if let fallback = self.handlers.last {
+                // Pipes, devices and folders with a file extension only get the info card.
+                self.show(fallback, for: job.file, content: nil)
+            }
+        }
+    }
+
+    private func show(_ handler: PreviewHandler, for fileItem: FileItem, content: Any?) {
         currentHandler = handler
-        
-        let previewView = handler.createView(for: fileItem)
+        let previewView = handler.makeView(for: fileItem, content: content)
         previewView.translatesAutoresizingMaskIntoConstraints = false
-        
+
         contentView.subviews.forEach { $0.removeFromSuperview() }
         contentView.addSubview(previewView)
-        
         NSLayoutConstraint.activate([
             previewView.topAnchor.constraint(equalTo: contentView.topAnchor),
             previewView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             previewView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            previewView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            
-            // Constrain content view
-             contentView.widthAnchor.constraint(equalTo: contentScrollView.widthAnchor),
-             contentView.heightAnchor.constraint(greaterThanOrEqualTo: contentScrollView.heightAnchor)
+            previewView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
         ])
-        
-        // Configure actions
+
         quickActionsView.isHidden = !handler.supportsRotation
         rotateButton.isEnabled = handler.supportsRotation
     }
     
     func resetPreview() {
+        loadTask?.cancel()
         contentView.subviews.forEach { $0.removeFromSuperview() }
         quickActionsView.isHidden = true
         titleLabel.stringValue = ""

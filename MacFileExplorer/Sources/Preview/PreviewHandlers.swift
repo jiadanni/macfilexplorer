@@ -10,6 +10,25 @@ enum PreviewHandlerSettings {
     static var store: SettingsStoreProtocol = SettingsStore.shared
 }
 
+/// Centred note shown in place of a preview.
+enum PreviewMessage {
+    static func view(_ message: String) -> NSView {
+        let label = NSTextField(wrappingLabelWithString: message)
+        label.alignment = .center
+        label.textColor = .secondaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20)
+        ])
+        return container
+    }
+}
+
 // MARK: - Image Handler
 
 class ImagePreviewHandler: PreviewHandler {
@@ -20,24 +39,37 @@ class ImagePreviewHandler: PreviewHandler {
         return ["jpg", "jpeg", "png", "gif", "bmp", "tiff", "heic", "webp"].contains(ext)
     }
 
-    func createView(for file: FileItem) -> NSView {
-         // Load image logic (simplified or extracted)
+    private struct Content {
+        let image: NSImage
+        let pixelWidth: Int
+        let pixelHeight: Int
+    }
+
+    func loadContent(for file: FileItem) -> Any? {
         // One CGImageSource serves both the thumbnail and the metadata overlay.
-        let imageSource = CGImageSourceCreateWithURL(file.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
-        let image = imageSource.flatMap { loadImageWithSizeLimit(from: $0, maxDimension: 2048) } ?? NSImage()
-        
+        guard let source = CGImageSourceCreateWithURL(file.url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let image = loadImageWithSizeLimit(from: source, maxDimension: 2048) else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        return Content(image: image,
+                       pixelWidth: properties?[kCGImagePropertyPixelWidth] as? Int ?? Int(image.size.width),
+                       pixelHeight: properties?[kCGImagePropertyPixelHeight] as? Int ?? Int(image.size.height))
+    }
+
+    func makeView(for file: FileItem, content: Any?) -> NSView {
+        guard let content = content as? Content else {
+            return PreviewMessage.view(L10n.text("Preview unavailable: this file could not be read."))
+        }
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         
         let imgView = NSImageView()
         imgView.translatesAutoresizingMaskIntoConstraints = false
-        imgView.image = image
+        imgView.image = content.image
         // Reset rotation
         imgView.frameCenterRotation = 0
         
         self.currentImageView = imgView
         
-        imgView.imageScaling = .scaleProportionallyDown
         imgView.imageScaling = .scaleProportionallyDown
         imgView.imageAlignment = .alignCenter
         imgView.wantsLayer = true
@@ -46,7 +78,7 @@ class ImagePreviewHandler: PreviewHandler {
         container.addSubview(imgView)
         
         // Metadata overlay
-        let metadataView = createMetadataOverlay(image: image, source: imageSource, fileSize: file.size)
+        let metadataView = createMetadataOverlay(for: content, fileSize: file.size)
         container.addSubview(metadataView)
         
         NSLayoutConstraint.activate([
@@ -70,7 +102,7 @@ class ImagePreviewHandler: PreviewHandler {
         imgView.frameCenterRotation -= 90
     }
     
-    private func createMetadataOverlay(image: NSImage, source: CGImageSource?, fileSize: Int64) -> NSView {
+    private func createMetadataOverlay(for content: Content, fileSize: Int64) -> NSView {
         let stackView = NSStackView()
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.orientation = .vertical
@@ -81,18 +113,7 @@ class ImagePreviewHandler: PreviewHandler {
         stackView.layer?.cornerRadius = 4
         stackView.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         
-        var width = Int(image.size.width)
-        var height = Int(image.size.height)
-        
-        if let imageSource = source,
-           let imageProperties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
-           let pixelWidth = imageProperties[kCGImagePropertyPixelWidth] as? Int,
-           let pixelHeight = imageProperties[kCGImagePropertyPixelHeight] as? Int {
-            width = pixelWidth
-            height = pixelHeight
-        }
-        
-        let dimLabel = NSTextField(labelWithString: "Dimensions: \(width) × \(height)")
+        let dimLabel = NSTextField(labelWithString: "Dimensions: \(content.pixelWidth) × \(content.pixelHeight)")
         dimLabel.font = NSFont.systemFont(ofSize: 11)
         dimLabel.textColor = .white
         stackView.addArrangedSubview(dimLabel)
@@ -131,9 +152,15 @@ class PDFPreviewHandler: PreviewHandler {
         return file.url.pathExtension.lowercased() == "pdf"
     }
     
-    func createView(for file: FileItem) -> NSView {
-        guard let document = PDFDocument(url: file.url) else { return NSView() }
-        
+    func loadContent(for file: FileItem) -> Any? {
+        PDFDocument(url: file.url)
+    }
+
+    func makeView(for file: FileItem, content: Any?) -> NSView {
+        guard let document = content as? PDFDocument else {
+            return PreviewMessage.view(L10n.text("Preview unavailable: this file could not be read."))
+        }
+
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         
@@ -167,7 +194,7 @@ class AVPreviewHandler: PreviewHandler {
         return videoExts.contains(ext) || audioExts.contains(ext)
     }
     
-    func createView(for file: FileItem) -> NSView {
+    func makeView(for file: FileItem, content: Any?) -> NSView {
         let player = AVPlayer(url: file.url)
         let playerView = AVPlayerView()
         playerView.player = player
@@ -191,25 +218,40 @@ class TextPreviewHandler: PreviewHandler {
     
     static let maxPreviewBytes = 1_000_000 // 1MB limit
 
-    func createView(for file: FileItem) -> NSView {
+    private enum Content {
+        case text(String)
+        case unavailable(String)
+    }
+
+    func loadContent(for file: FileItem) -> Any? {
         // The cap is enforced on the bytes actually read from an opened descriptor, never
         // on the size cached at listing time: that value is wrong for special files
         // (FIFOs, devices reached through symlinks) and for files that have since grown.
         guard let prefix = Self.readBoundedPrefix(of: file.url, limit: Self.maxPreviewBytes) else {
-            return Self.messageView(L10n.text("Preview unavailable: this item is not a regular, readable file."))
+            return Content.unavailable(L10n.text("Preview unavailable: this item is not a regular, readable file."))
         }
         guard var content = Self.decodeText(prefix.data, truncated: prefix.truncated) else {
-            return Self.messageView(L10n.text("Preview unavailable: this file is not UTF-8 text."))
+            return Content.unavailable(L10n.text("Preview unavailable: this file is not UTF-8 text."))
         }
         if prefix.truncated {
             content += "\n\n[Preview truncated due to file size]"
+        }
+        return Content.text(content)
+    }
+
+    func makeView(for file: FileItem, content: Any?) -> NSView {
+        let text: String
+        switch content as? Content {
+        case .text(let value): text = value
+        case .unavailable(let message): return PreviewMessage.view(message)
+        case nil: return PreviewMessage.view(L10n.text("Preview unavailable: this file could not be read."))
         }
 
         let scrollView = NSTextView.scrollableTextView()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         
         guard let textView = scrollView.documentView as? NSTextView else { return NSView() }
-        textView.string = content
+        textView.string = text
         textView.isEditable = false
         textView.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         
@@ -262,27 +304,13 @@ class TextPreviewHandler: PreviewHandler {
         }
         return nil
     }
-
-    private static func messageView(_ message: String) -> NSView {
-        let label = NSTextField(wrappingLabelWithString: message)
-        label.alignment = .center
-        label.textColor = .secondaryLabelColor
-        label.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20)
-        ])
-        return container
-    }
 }
 
 // MARK: - Generic Handler
 
 class GenericPreviewHandler: PreviewHandler {
+    var readsFile: Bool { false }
+
     func canHandle(_ file: FileItem) -> Bool {
         return true // Fallback
     }
@@ -295,7 +323,7 @@ class GenericPreviewHandler: PreviewHandler {
 
     /// Centered info card: large icon, name, "Kind · Size", then a
     /// Modified / Where grid under a hairline.
-    func createView(for file: FileItem) -> NSView {
+    func makeView(for file: FileItem, content: Any?) -> NSView {
         let settings = PreviewHandlerSettings.store
 
         let iconView = NSImageView()
