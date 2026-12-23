@@ -382,6 +382,18 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
         openTerminalButton.toolTip = showing ? "Hide Terminal" : "Show Terminal"
     }
 
+    /// Empties the field without reporting a change; the caller has already dropped the search.
+    func clearSearchField() {
+        searchField?.stringValue = ""
+        searchShortcutLabel?.isHidden = false
+    }
+
+    /// Marks the filter button while a filter is hiding items.
+    func updateFilterDisplay(isActive: Bool) {
+        filterButton.state = isActive ? .on : .off
+        filterButton.toolTip = isActive ? L10n.text("Filter Files (active)") : L10n.text("Filter Files")
+    }
+
     func focusSearchField() {
         view.window?.makeFirstResponder(searchField)
     }

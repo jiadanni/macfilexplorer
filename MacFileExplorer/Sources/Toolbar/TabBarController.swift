@@ -18,6 +18,8 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
     private var tabCloseButtons: [NSButton] = []
     private var accentColorObserver: NSObjectProtocol?
     private var zoomObserver: NSObjectProtocol?
+    private let session = TabSessionStore()
+    private var isRestoringSession = false
     
     private func owningSplitViewController() -> SplitViewController? {
         var controller: NSViewController? = parent
@@ -235,14 +237,43 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         tabBarContainer.layoutSubtreeIfNeeded()
     }
 
+    // MARK: - Session
+
+    private func saveSession() {
+        guard !isRestoringSession, SettingsStore.shared.restoreTabsOnReopen else { return }
+        let browsers = tabs.enumerated().filter { Self.isFileBrowser($0.element) }
+        session.save(TabSession(
+            paths: browsers.compactMap { ($0.element as? SplitPaneViewController)?.currentPath },
+            selectedIndex: browsers.firstIndex { $0.offset == currentTabIndex } ?? 0
+        ))
+    }
+
+    /// Reopens the folders saved by the last session. Returns false if there were none left to open.
+    func restoreSession() -> Bool {
+        guard let saved = session.load() else { return false }
+        isRestoringSession = true
+        for path in saved.paths { openInNewTab(url: URL(fileURLWithPath: path)) }
+        isRestoringSession = false
+        selectTab(at: tabs.count - saved.paths.count + saved.selectedIndex)
+        return true
+    }
+
+    private static func isFileBrowser(_ tab: NSViewController) -> Bool {
+        tab is SplitPaneViewController && !(tab is SettingsSplitPaneViewController)
+    }
+
     private func postTabChangeNotification() {
+        saveSession()
         guard let currentTabVC = tabs.safe(at: currentTabIndex) else { return }
         NotificationCenter.default.post(name: .tabDidChangeNotification, object: currentTabVC)
     }
 
     @objc private func tabButtonClicked(_ sender: NSButton) {
-        let index = sender.tag
-        guard index < tabs.count else { return }
+        selectTab(at: sender.tag)
+    }
+
+    private func selectTab(at index: Int) {
+        guard tabs.indices.contains(index) else { return }
 
         currentTabIndex = index
         tabView.selectTabViewItem(at: index)
@@ -329,6 +360,8 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         }
         tabs.remove(at: index)
         tabView.removeTabViewItem(tabView.tabViewItem(at: index))
+        // Closing a tab further left moves the current one along with the rest.
+        if index < currentTabIndex { currentTabIndex -= 1 }
         if currentTabIndex >= tabs.count { currentTabIndex = tabs.count - 1 }
         tabView.selectTabViewItem(at: currentTabIndex)
         updateTabButtons()
@@ -432,15 +465,12 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
 
     func navigateToLocation(_ url: URL) {
         debugLog("TabBarController: navigateToLocation - Received URL: \(url.path)")
-        guard currentTabIndex < tabs.count else { return }
-        if let splitPane = tabs[currentTabIndex] as? SplitPaneViewController {
+        if let tab = tabs.safe(at: currentTabIndex), Self.isFileBrowser(tab), let splitPane = tab as? SplitPaneViewController {
             splitPane.navigateToURL(url)
+        } else {
+            // Start, Settings and Storage Analyzer cannot show a folder.
+            openInNewTab(url: url)
         }
-    }
-    
-    func isCurrentTabStartPage() -> Bool {
-        guard currentTabIndex < tabs.count else { return false }
-        return tabs[currentTabIndex] is StartViewController
     }
 
     func updateZoomLevel(to level: Double) {
@@ -519,51 +549,29 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         
         // Navigate to the URL in the new tab
         splitPane.navigateToURL(url)
+        postTabChangeNotification()
     }
 }
 
 // MARK: - SplitPaneDelegate
 
 extension TabBarController {
-    func splitPaneDirectoryDidChange(to path: String) {
-        // If the active tab is the Settings or Storage Analyzer tab, keep its label fixed.
-        if currentTabIndex < tabs.count, tabs[currentTabIndex] is SettingsSplitPaneViewController {
-            if currentTabIndex < tabView.numberOfTabViewItems {
-                let tabItem = tabView.tabViewItem(at: currentTabIndex)
-                if tabItem.label != "Settings" { tabItem.label = "Settings" }
-            }
-            if currentTabIndex < tabButtons.count, tabButtons[currentTabIndex].title != "Settings" {
-                setTitle("Settings", forTabButtonAt: currentTabIndex)
-            }
-        } else if currentTabIndex < tabs.count, tabs[currentTabIndex] is StorageAnalyzerTabViewController {
-            if currentTabIndex < tabView.numberOfTabViewItems {
-                let tabItem = tabView.tabViewItem(at: currentTabIndex)
-                if tabItem.label != "Storage Analyzer" { tabItem.label = "Storage Analyzer" }
-            }
-            if currentTabIndex < tabButtons.count, tabButtons[currentTabIndex].title != "Storage Analyzer" {
-                setTitle("Storage Analyzer", forTabButtonAt: currentTabIndex)
-            }
-        } else {
-            // Update tab label with current directory name
-            let url = URL(fileURLWithPath: path)
-            let directoryName = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
-            if currentTabIndex < tabView.numberOfTabViewItems {
-                let tabItem = tabView.tabViewItem(at: currentTabIndex)
-                tabItem.label = directoryName
-            }
-            if currentTabIndex < tabButtons.count {
-                setTitle(directoryName, forTabButtonAt: currentTabIndex)
-            }
-        }
+    func splitPane(_ splitPane: SplitPaneViewController, directoryDidChangeTo path: String) {
+        guard let index = tabs.firstIndex(where: { $0 === splitPane }) else { return }
+        // Settings is a split pane too, but keeps its own title.
+        guard !(splitPane is SettingsSplitPaneViewController) else { return }
 
-        // Update window title to show current directory path
+        let url = URL(fileURLWithPath: path)
+        let title = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+        tabView.tabViewItem(at: index).label = title
+        setTitle(title, forTabButtonAt: index)
+        saveSession()
+
+        // The window, terminal and sidebar follow the tab in front only.
+        guard index == currentTabIndex else { return }
         view.window?.title = path
-
-        // Notify parent to update terminal
         if let splitVC = owningSplitViewController() {
             splitVC.updateTerminalDirectory()
-            // Also update the sidebar folder explorer to follow the active directory (respects user setting).
-            let url = URL(fileURLWithPath: path)
             splitVC.updateSidebarSelection(url: url)
         }
     }

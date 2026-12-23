@@ -45,6 +45,12 @@ enum AppConfig {
         static let dateModified = "DateModifiedColumn"
         static let dateCreated = "DateCreatedColumn"
         static let type = "TypeColumn"
+        static let tags = "TagsColumn"
+
+        /// Which list columns are shown until the user chooses otherwise.
+        static let defaultVisibility: [String: Bool] = [
+            name: true, dateModified: true, type: true, size: true, dateCreated: false, tags: false
+        ]
     }
 
     enum Pasteboard {

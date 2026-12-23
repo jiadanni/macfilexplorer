@@ -114,19 +114,17 @@ class SplitViewController: NSSplitViewController, SidebarDelegate, TabBarControl
         if !hasInitializedTabs {
             hasInitializedTabs = true
 
-            // Check if we should show Start tab
-            // Default to Start Page if no startup folder is explicitly set
-            let hasLaunchedBefore = settingsStore.hasLaunchedBefore
-            let showStartOnLaunch = settingsStore.showStartOnLaunch
-            let hasStartupFolder = settingsStore.startupFolder != nil
-
-            // Show Start Page if: first launch, preference is set, OR no startup folder configured
-            if !hasLaunchedBefore || showStartOnLaunch || !hasStartupFolder {
+            // Default to the Start page if no startup folder is explicitly set
+            let showsStartPage = !settingsStore.hasLaunchedBefore || settingsStore.showStartOnLaunch || settingsStore.startupFolder == nil
+            if settingsStore.restoreTabsOnReopen, tabBarController?.restoreSession() == true {
+                debugLog("SplitViewController: restored the tabs of the last session")
+            } else if showsStartPage {
                 tabBarController?.addStartTab()
             } else {
                 addNewTab()
             }
 
+            if settingsStore.openTerminalByDefault, !isTerminalVisible { showTerminal() }
         }
     }
 
@@ -190,15 +188,16 @@ class SplitViewController: NSSplitViewController, SidebarDelegate, TabBarControl
         }
     }
 
-    func cutSelection() {
+    // Reached when the focus is outside any pane, for example in the sidebar.
+    @objc func cut(_ sender: Any?) {
         tabBarController?.cutSelection()
     }
 
-    func copySelection() {
+    @objc func copy(_ sender: Any?) {
         tabBarController?.copySelection()
     }
 
-    func pasteSelection() {
+    @objc func paste(_ sender: Any?) {
         tabBarController?.pasteSelection()
     }
 
@@ -293,21 +292,7 @@ class SplitViewController: NSSplitViewController, SidebarDelegate, TabBarControl
     func sidebarDidSelectLocation(_ url: URL) {
         debugLog("SplitViewController: sidebarDidSelectLocation - Received URL: \(url.path)")
         
-        // Check if we're currently on the Start page
-        // If so, open in new tab. Otherwise, navigate in current tab.
-        guard let tabBarController = tabBarController else {
-            return
-        }
-        
-        if tabBarController.isCurrentTabStartPage() {
-            // On Start page - open in new tab
-            debugLog("  → Opening in new tab (currently on Start page)")
-            tabBarController.openInNewTab(url: url)
-        } else {
-            // On a regular tab - navigate in current tab
-            debugLog("  → Navigating in current tab")
-            tabBarController.navigateToLocation(url)
-        }
+        tabBarController?.navigateToLocation(url)
         
         // Force expansion when user explicitly selects a sidebar location
         sidebarViewController?.expandToCurrentDirectory(url: url, force: true)

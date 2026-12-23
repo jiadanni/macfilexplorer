@@ -319,7 +319,7 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
 
     // MARK: - SplitPaneViewControllerDelegate (stub methods for protocol conformance)
 
-    func splitPaneDirectoryDidChange(to path: String) {
+    func splitPane(_ splitPane: SplitPaneViewController, directoryDidChangeTo path: String) {
         // Not applicable for Storage Analyzer
     }
 

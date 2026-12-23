@@ -19,7 +19,7 @@ protocol FileBrowserDelegate: AnyObject {
 }
 
 protocol SplitPaneViewControllerDelegate: AnyObject {
-    func splitPaneDirectoryDidChange(to path: String)
+    func splitPane(_ splitPane: SplitPaneViewController, directoryDidChangeTo path: String)
     func splitPaneOpenInNewTab(url: URL)
     func splitPane(_ splitPane: SplitPaneViewController, didUpdateSelection selectedCount: Int, totalSize: Int64)
     func splitPane(_ splitPane: SplitPaneViewController, didUpdateDiskSpace diskSpace: String?)
@@ -117,7 +117,7 @@ class SplitPaneViewController: NSSplitViewController, FileBrowserDelegate {
 
         // Notify delegate of new active path
         if activePaneIndex < panes.count {
-            delegate?.splitPaneDirectoryDidChange(to: panes[activePaneIndex].currentPath)
+            delegate?.splitPane(self, directoryDidChangeTo: panes[activePaneIndex].currentPath)
         }
 
         // Update close button visibility for all remaining panes
@@ -249,15 +249,17 @@ class SplitPaneViewController: NSSplitViewController, FileBrowserDelegate {
     // MARK: - FileBrowserDelegate
 
     func directoryDidChange(_ fileBrowser: FileBrowserViewController, to path: String) {
-        setActivePane(for: fileBrowser)
-        delegate?.splitPaneDirectoryDidChange(to: path)
+        // A background pane may reload at any time; only user activity makes a pane active.
+        guard panes.safe(at: activePaneIndex) === fileBrowser else { return }
+        delegate?.splitPane(self, directoryDidChangeTo: path)
     }
     
     func fileBrowserDidBecomeActive(_ fileBrowser: FileBrowserViewController) {
+        guard panes.safe(at: activePaneIndex) !== fileBrowser else { return }
         setActivePane(for: fileBrowser)
         guard activePaneIndex < panes.count else { return }
         let path = panes[activePaneIndex].currentPath
-        delegate?.splitPaneDirectoryDidChange(to: path)
+        delegate?.splitPane(self, directoryDidChangeTo: path)
     }
 
     func openInNewTab(url: URL) {
@@ -326,10 +328,10 @@ class SplitPaneViewController: NSSplitViewController, FileBrowserDelegate {
             // Notify delegate of new active path
             if activePaneIndex < panes.count {
                 updateActivePaneUI()
-                delegate?.splitPaneDirectoryDidChange(to: panes[activePaneIndex].currentPath)
+                delegate?.splitPane(self, directoryDidChangeTo: panes[activePaneIndex].currentPath)
             } else {
                 // If all panes are closed (should be prevented by guard), report empty path
-                delegate?.splitPaneDirectoryDidChange(to: "/")
+                delegate?.splitPane(self, directoryDidChangeTo: "/")
             }
 
             // Update close button visibility for all remaining panes
@@ -382,9 +384,7 @@ class SplitPaneViewController: NSSplitViewController, FileBrowserDelegate {
     }
 
     func goForward() {
-        // Note: goForward(to:) requires a URL parameter, which we don't have here
-        // This is a stub for now - the old architecture may not have supported forward navigation
         guard activePaneIndex < panes.count else { return }
-        // panes[activePaneIndex].goForward(to: ???)
+        panes[activePaneIndex].goForward()
     }
 }

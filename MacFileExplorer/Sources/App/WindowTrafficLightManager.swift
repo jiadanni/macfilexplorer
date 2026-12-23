@@ -12,7 +12,7 @@ class WindowTrafficLightManager {
 
     private init() {
         // Observe setting changes
-        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: Notification.Name("didChangeWindowControlAppearance"), object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: .didChangeWindowControlAppearance, object: nil)
     }
 
     @objc private func settingsChanged() {
