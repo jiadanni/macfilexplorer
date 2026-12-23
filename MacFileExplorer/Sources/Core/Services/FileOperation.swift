@@ -383,18 +383,6 @@ class FileOperation {
         }
     }
 
-    static func containsSpecialItems(at url: URL) -> Bool {
-        if sourceKind(at: url) == .other { return true }
-        guard sourceKind(at: url) == .directory else { return false }
-        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil) else { return false }
-        while let fileURL = enumerator.nextObject() as? URL {
-            if sourceKind(at: fileURL) == .other {
-                return true
-            }
-        }
-        return false
-    }
-
     static func isSameDirectory(_ lhs: URL, _ rhs: URL) -> Bool {
         lhs.resolvingSymlinksInPath().standardizedFileURL.path == rhs.resolvingSymlinksInPath().standardizedFileURL.path
     }
