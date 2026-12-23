@@ -3,6 +3,7 @@ import Cocoa
 // MARK: - FileBrowserOutlineCoordinatorDelegate
 extension FileBrowserViewController {
     func fileBrowserDidBecomeActive() {
+        guard !isUpdatingViews else { return }
         delegate?.fileBrowserDidBecomeActive(self)
     }
     

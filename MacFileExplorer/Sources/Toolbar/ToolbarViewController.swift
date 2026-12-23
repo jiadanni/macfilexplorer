@@ -146,9 +146,9 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
         // View mode pill
         viewModeControl = PillSegmentedControl(segments: [
             .init(symbolName: "list.bullet", label: L10n.text("List View"), toolTip: L10n.text("List View (⌘1)")),
-            .init(symbolName: "square.grid.2x2", label: L10n.text("Icons View"), toolTip: L10n.text("Icons View (⌘2)")),
-            .init(symbolName: "rectangle.split.3x1", label: L10n.text("Columns View"), toolTip: L10n.text("Columns View (⌘3)")),
-            .init(symbolName: "list.bullet.rectangle", label: L10n.text("Windows List View"), toolTip: L10n.text("Windows List View (⌘4)"))
+            .init(symbolName: "square.grid.2x2", label: L10n.text("Icons View"), toolTip: L10n.text("Icons View (⌘3)")),
+            .init(symbolName: "rectangle.split.3x1", label: L10n.text("Columns View"), toolTip: L10n.text("Columns View (⌘4)")),
+            .init(symbolName: "list.bullet.rectangle", label: L10n.text("Windows List View"), toolTip: L10n.text("Windows List View (⌘5)"))
         ])
         viewModeControl.setAccessibilityLabel(L10n.text("View Mode"))
         viewModeControl.onSelectionChange = { [weak self] index in
@@ -380,6 +380,18 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
     func updateTerminalDisplay(showing: Bool) {
         openTerminalButton.state = showing ? .on : .off
         openTerminalButton.toolTip = showing ? "Hide Terminal" : "Show Terminal"
+    }
+
+    /// Empties the field without reporting a change; the caller has already dropped the search.
+    func clearSearchField() {
+        searchField?.stringValue = ""
+        searchShortcutLabel?.isHidden = false
+    }
+
+    /// Marks the filter button while a filter is hiding items.
+    func updateFilterDisplay(isActive: Bool) {
+        filterButton.state = isActive ? .on : .off
+        filterButton.toolTip = isActive ? L10n.text("Filter Files (active)") : L10n.text("Filter Files")
     }
 
     func focusSearchField() {

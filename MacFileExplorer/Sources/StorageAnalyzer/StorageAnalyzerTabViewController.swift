@@ -25,6 +25,7 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
 
     private var engine: StorageAnalyzerEngine!
     private var rootURL: URL?
+    private var scanOptions = StorageAnalyzerEngine.ScanOptions.default
     private var rootItem: StorageItem?
     private var quickLookURLs: [URL] = []
 
@@ -50,6 +51,14 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
                 self?.showScopeSelectionDialog()
             }
         }
+    }
+
+    deinit {
+        // Closing the tab must not leave a scan or its floating panels behind.
+        engine?.cancel()
+        let panels = [progressSheet, scopeSheet].compactMap { $0 }
+        guard !panels.isEmpty else { return }
+        Task { @MainActor in panels.forEach { $0.close() } }
     }
 
     private func setupUI() {
@@ -119,6 +128,17 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
     }
 
     private func setupToolbar() {
+        // Back button (leaves a folder opened by double-click)
+        backButton = NSButton()
+        backButton.image = NSImage.mfeSymbol(named: "chevron.left", accessibilityDescription: "Back")
+        backButton.bezelStyle = .texturedRounded
+        backButton.target = self
+        backButton.action = #selector(backAction(_:))
+        backButton.toolTip = "Back to the enclosing folder"
+        backButton.translatesAutoresizingMaskIntoConstraints = false
+        backButton.isEnabled = false
+        toolbarContainer.addSubview(backButton)
+
         // New Scan button
         newScanButton = NSButton()
         newScanButton.title = "New Scan"
@@ -148,7 +168,12 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
         toolbarContainer.addSubview(searchField)
 
         NSLayoutConstraint.activate([
-            newScanButton.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor, constant: 12),
+            backButton.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor, constant: 12),
+            backButton.centerYAnchor.constraint(equalTo: toolbarContainer.centerYAnchor),
+            backButton.widthAnchor.constraint(equalToConstant: 30),
+            backButton.heightAnchor.constraint(equalToConstant: 26),
+
+            newScanButton.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
             newScanButton.centerYAnchor.constraint(equalTo: toolbarContainer.centerYAnchor),
 
             rescanButton.leadingAnchor.constraint(equalTo: newScanButton.trailingAnchor, constant: 8),
@@ -165,6 +190,10 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
     // MARK: - Scope Selection
 
     private func showScopeSelectionDialog() {
+        if let scopeSheet {
+            scopeSheet.makeKeyAndOrderFront(nil)
+            return
+        }
         guard let window = view.window else {
             debugLog("Warning: Cannot show scope selection - view has no window")
             return
@@ -172,31 +201,16 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
         
         let scopeVC = StorageScopeSelectionViewController()
         scopeVC.completionHandler = { [weak self] url, options in
-            debugLog("StorageAnalyzerTab: completionHandler called with url: \(url.path)")
-            // Dismiss the scope selection panel first on the main queue
+            // Deferred so the panel is not torn down inside its own button action.
             Task { @MainActor in
-                debugLog("StorageAnalyzerTab: In async block, about to dismiss panel")
-                if let sheet = self?.scopeSheet {
-                    sheet.close()
-                    self?.scopeSheet = nil
-                    debugLog("StorageAnalyzerTab: Panel dismissed")
-                }
-                // Then start the scan
-                debugLog("StorageAnalyzerTab: About to start scan")
+                self?.closeScopePanel()
                 self?.startScan(url: url, options: options)
             }
         }
 
         scopeVC.cancelHandler = { [weak self] in
-            // User cancelled - dismiss panel and close this tab
-            if let sheet = self?.scopeSheet {
-                sheet.close()
-                self?.scopeSheet = nil
-            }
-            // Request tab close via parent
-            if let tabController = self?.parent?.parent as? TabBarController {
-                tabController.closeCurrentTab()
-            }
+            self?.closeScopePanel()
+            self?.closeIfNothingScanned()
         }
 
         // Create a floating panel instead of modal sheet
@@ -220,11 +234,28 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
         sheet.makeKeyAndOrderFront(nil)
     }
 
+    /// Clears the reference before closing, so `windowWillClose` can tell this from the user
+    /// dismissing the panel.
+    private func closeScopePanel() {
+        let sheet = scopeSheet
+        scopeSheet = nil
+        sheet?.close()
+    }
+
+    /// Closes the tab (or stand-alone window) when the user backs out before the first scan.
+    private func closeIfNothingScanned() {
+        // Only the selected tab's view is in a window; never close a different tab.
+        guard rootURL == nil, let window = view.window else { return }
+        if let tabController = delegate as? TabBarController {
+            tabController.closeCurrentTab()
+        } else if window.contentViewController === self {
+            window.close()
+        }
+    }
+
     // MARK: - Scanning
 
-    private func startScan(url: URL, options: StorageAnalyzerEngine.ScanOptions) {
-        rootURL = url
-
+    private func startScan(url: URL, options: StorageAnalyzerEngine.ScanOptions, bypassCache: Bool = false) {
         // Check Full Disk Access permission if scanning root
         if url.path == "/" {
             let status = PermissionsManager.shared.checkPermissionStatus(for: .fullDiskAccess)
@@ -234,20 +265,27 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
             }
         }
 
+        rootURL = url
+        scanOptions = options
+
         // Show progress sheet
+        hideProgressSheet()
         showProgressSheet()
 
         // Enable rescan button
         rescanButton.isEnabled = true
 
         // Start scan
-        engine.startScan(url: url, options: options, delegate: self)
+        engine.startScan(url: url, options: options, delegate: self, bypassCache: bypassCache)
     }
 
     private func showProgressSheet() {
         let progressVC = StorageProgressViewController()
         progressVC.cancelHandler = { [weak self] in
             self?.engine.cancel()
+        }
+        progressVC.closeHandler = { [weak self] in
+            self?.hideProgressSheet()
         }
 
         self.progressViewController = progressVC
@@ -259,6 +297,8 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
         sheet.level = .floating
         sheet.isFloatingPanel = true
         sheet.hidesOnDeactivate = false
+        sheet.isReleasedWhenClosed = false
+        sheet.delegate = self
 
         progressSheet = sheet
 
@@ -276,10 +316,11 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
     }
 
     private func hideProgressSheet() {
-        guard let sheet = progressSheet else { return }
-        sheet.close()
+        // Cleared first: closing a panel that is still referenced means the user closed it.
+        let sheet = progressSheet
         progressSheet = nil
         progressViewController = nil
+        sheet?.close()
     }
 
     private func showFullDiskAccessAlert() {
@@ -309,8 +350,17 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
     }
 
     @objc private func rescanAction(_ sender: Any) {
+        rescan()
+    }
+
+    /// Scans the same folder again with the same options, ignoring any cached result.
+    private func rescan() {
         guard let url = rootURL else { return }
-        startScan(url: url, options: .default)
+        startScan(url: url, options: scanOptions, bypassCache: true)
+    }
+
+    @objc private func backAction(_ sender: Any) {
+        listViewController.drillUp()
     }
 
     @objc private func newScanAction(_ sender: Any) {
@@ -319,7 +369,7 @@ class StorageAnalyzerTabViewController: NSViewController, SplitPaneViewControlle
 
     // MARK: - SplitPaneViewControllerDelegate (stub methods for protocol conformance)
 
-    func splitPaneDirectoryDidChange(to path: String) {
+    func splitPane(_ splitPane: SplitPaneViewController, directoryDidChangeTo path: String) {
         // Not applicable for Storage Analyzer
     }
 
@@ -380,18 +430,18 @@ extension StorageAnalyzerTabViewController: StorageAnalyzerDelegate {
     }
 
     func analyzerDidFail(error: String) {
+        progressViewController?.setScanFailed(error: error)
+        let failedSheet = progressSheet
         Task { @MainActor [weak self] in
-            self?.progressViewController?.setScanFailed(error: error)
-
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            self?.hideProgressSheet()
+            // A new scan may have replaced the panel in the meantime.
+            guard let self, self.progressSheet === failedSheet else { return }
+            self.hideProgressSheet()
         }
     }
 
     func analyzerWasCancelled() {
-        Task { @MainActor [weak self] in
-            self?.hideProgressSheet()
-        }
+        hideProgressSheet()
     }
 }
 
@@ -403,6 +453,10 @@ extension StorageAnalyzerTabViewController: StorageListViewDelegate {
 
     func listViewDidDoubleClickItem(_ item: StorageItem) {
         // Already handled by list view (drill down)
+    }
+
+    func listViewDidChangeLocation(canGoBack: Bool) {
+        backButton.isEnabled = canGoBack
     }
 
     func listViewDidRequestAction(_ action: StorageAction, items: [StorageItem]) {
@@ -440,22 +494,23 @@ extension StorageAnalyzerTabViewController: StorageListViewDelegate {
     private func moveItemsToTrash(_ items: [StorageItem]) {
         let alert = NSAlert()
         alert.messageText = "Move to Trash"
-        alert.informativeText = "Are you sure you want to move \(items.count) item(s) to the Trash?"
+        alert.informativeText = StorageTrash.confirmationText(for: items.map { $0.name })
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Move to Trash")
         alert.addButton(withTitle: "Cancel")
 
-        if let window = view.window {
-            alert.beginSheetModal(for: window) { response in
-                if response == .alertFirstButtonReturn {
-                    let failures = StorageTrash.moveToTrash(items)
-                    StorageTrash.presentFailures(failures, in: window)
+        guard let window = view.window else { return }
+        let urls = items.map { $0.url }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            Task { @MainActor in
+                let failures = await StorageTrash.moveToTrash(urls)
+                StorageTrash.presentFailures(failures, in: window)
 
-                    // Rescan after deletion
-                    if let url = self.rootURL {
-                        StorageAnalyzerEngine.invalidateCache(for: url)
-                        self.startScan(url: url, options: .default)
-                    }
+                // Totals of this folder and of any scanned parent are out of date now.
+                if let self, failures.count < urls.count, let url = self.rootURL {
+                    StorageAnalyzerEngine.invalidateCache(for: url)
+                    self.rescan()
                 }
             }
         }
@@ -470,12 +525,12 @@ extension StorageAnalyzerTabViewController: NSWindowDelegate {
         // If this is the scope panel being closed
         if window == scopeSheet {
             scopeSheet = nil
-            // Close this tab if scan hasn't started yet
-            if rootURL == nil {
-                if let tabController = parent?.parent as? TabBarController {
-                    tabController.closeCurrentTab()
-                }
-            }
+            closeIfNothingScanned()
+        } else if window == progressSheet {
+            // Closing the panel by its close box means "stop".
+            progressSheet = nil
+            progressViewController = nil
+            engine.cancel()
         }
     }
 
@@ -504,10 +559,22 @@ extension StorageAnalyzerTabViewController: NSWindowDelegate {
 
 /// Shared "move to Trash" step for the storage analyzer, which previously swallowed failures.
 enum StorageTrash {
-    /// Moves each item to the Trash and returns a description of every failure.
-    static func moveToTrash(_ items: [StorageItem]) -> [String] {
-        let result = FileOperationService.moveToTrash(items: items.map { $0.url })
-        return result.failures
+    /// Moves each item to the Trash off the main thread and returns a description of every failure.
+    static func moveToTrash(_ urls: [URL]) async -> [String] {
+        await Task.detached(priority: .userInitiated) {
+            FileOperationService.moveToTrash(items: urls).failures
+        }.value
+    }
+
+    /// Names what is about to be trashed, so a mistaken target is visible before confirming.
+    static func confirmationText(for names: [String]) -> String {
+        if names.count == 1 {
+            return "Are you sure you want to move “\(names[0])” to the Trash?"
+        }
+        let limit = 8
+        var lines = names.prefix(limit).map { "• \($0)" }
+        if names.count > limit { lines.append("… and \(names.count - limit) more") }
+        return "Are you sure you want to move these \(names.count) items to the Trash?\n\n" + lines.joined(separator: "\n")
     }
 
     @MainActor

@@ -53,7 +53,7 @@ final class FileSystemMonitor {
     init(url: URL, callback: @escaping () -> Void) {
         let fileDescriptor = open(url.path, O_EVTONLY)
         guard fileDescriptor >= 0 else {
-            debugLog("Failed to open directory for monitoring: \(url.path)")
+            logError("Watching a folder for changes failed", detail: "\(url.path): \(String(cString: strerror(errno)))")
             source = nil
             return
         }

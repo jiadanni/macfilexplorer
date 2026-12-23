@@ -238,6 +238,7 @@ class FileCopyMoveDialogTests: XCTestCase {
 
         let delegate = RecordingDelegate()
         let operation = FileOperation(type: .copy, sourceFiles: [folder], destination: dest, delegate: delegate)
+        operation.sameVolumeCheckOverride = { _, _ in false } // a clone could copy the pipe
         operation.start()
         await operation.waitUntilFinished()
 

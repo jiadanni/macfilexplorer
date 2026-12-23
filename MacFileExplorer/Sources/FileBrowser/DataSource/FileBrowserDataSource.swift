@@ -1,8 +1,19 @@
 import Cocoa
 
+@MainActor
 protocol FileBrowserDataSourceDelegate: AnyObject {
+    /// Called just before the visible items change. Views that select by position must read
+    /// their selection here, because positions mean something else afterwards.
+    func dataSourceWillReplaceItems(_ dataSource: FileBrowserDataSource)
     func dataSource(_ dataSource: FileBrowserDataSource, didLoadItems items: [FileItem])
     func dataSource(_ dataSource: FileBrowserDataSource, didFailToLoad error: Error)
+    /// The old folder's items no longer apply and nothing has replaced them (slow or failed load).
+    func dataSourceDidClearItems(_ dataSource: FileBrowserDataSource)
+}
+
+extension FileBrowserDataSourceDelegate {
+    func dataSourceWillReplaceItems(_ dataSource: FileBrowserDataSource) {}
+    func dataSourceDidClearItems(_ dataSource: FileBrowserDataSource) {}
 }
 
 @MainActor
@@ -19,13 +30,22 @@ class FileBrowserDataSource {
     private(set) var rootItem: FileItem?
     private var loadGeneration: Int = 0
     private var loadTask: Task<Void, Never>?
-    /// Flipped when a load is superseded, so an in-flight recursive enumeration on a
-    /// background thread can bail promptly instead of walking the whole subtree.
-    private var currentLoadCancelledFlag = Atomic<Bool>(wrappedValue: false)
+    private var sortTask: Task<Void, Never>?
+    private var slowLoadTask: Task<Void, Never>?
     private var unfilteredItems: [FileItem] = []
     private var isUpdatingSilently = false
     private var fileSystemMonitor: FileSystemMonitor?
+    private var monitoredURL: URL?
     private var liveRefreshDebounceTask: Task<Void, Never>?
+    private var firstPendingChange: Date?
+
+    /// Quiet period before a live refresh, and the longest a busy folder can postpone one.
+    private static let refreshDebounce: TimeInterval = 0.25
+    private static let refreshMaximumWait: TimeInterval = 2
+    /// How long the previous folder may stay on screen while the next one loads.
+    private static let slowLoadDelayNanoseconds: UInt64 = 150_000_000
+    /// Larger folders are sorted off the main thread.
+    private static let backgroundSortThreshold = 500
 
     var showsHiddenFiles: Bool = false {
         didSet { 
@@ -74,114 +94,145 @@ class FileBrowserDataSource {
         isUpdatingSilently = false
     }
 
-    func navigate(to url: URL, isSearch: Bool = false) {
-        var targetURL = url
-        if let googleDriveURL = googleDrivePreferredRoot(for: url) {
-             targetURL = googleDriveURL
-        }
-        
-        self.currentDirectory = targetURL
-        
-        if !isSearch {
-            isUpdatingSilently = true
-            self.searchFilter = nil
-            isUpdatingSilently = false
-        }
-        
-        setupFileSystemMonitor()
-        loadData(isSearch: isSearch)
+    func navigate(to url: URL) {
+        // By path: the same folder can arrive with or without a trailing slash.
+        let isNewDirectory = url.path != currentDirectory.path
+        currentDirectory = url
+
+        isUpdatingSilently = true
+        searchFilter = nil
+        isUpdatingSilently = false
+
+        // From here on `currentDirectory` is the new folder, so the old folder's items must
+        // not stay reachable: paste and drop would target one folder while showing another.
+        if isNewDirectory { discardItems() }
+        loadData()
     }
 
-    private func setupFileSystemMonitor() {
-        let targetURL = currentDirectory
-        fileSystemMonitor = FileSystemMonitor(url: targetURL) { [weak self] in
-            Task { @MainActor [weak self] in
-                self?.handleFileSystemChange()
-            }
-        }
+    func reload() {
+        loadData()
     }
 
     private func handleFileSystemChange() {
+        let now = Date()
+        let first = firstPendingChange ?? now
+        firstPendingChange = first
+        let remaining = Self.refreshMaximumWait - now.timeIntervalSince(first)
+        let delay = max(0, min(Self.refreshDebounce, remaining))
+
         liveRefreshDebounceTask?.cancel()
         liveRefreshDebounceTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 250_000_000) // 250ms debounce
-            guard !Task.isCancelled, let self = self else { return }
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.firstPendingChange = nil
             self.reload()
         }
     }
-    
-    func reload() {
-        loadData(isSearch: searchFilter != nil && !searchFilter!.isEmpty)
-    }
-    
-    private func loadData(isSearch: Bool) {
-        let url = currentDirectory
-        let showsHidden = showsHiddenFiles
 
+    /// Everything a load produces off the main thread.
+    private struct LoadOutcome: @unchecked Sendable {
+        var directory: URL
+        var item: FileItem?
+        var error: Error?
+        var monitor: FileSystemMonitor?
+    }
+
+    private func loadData() {
         isUpdatingSilently = true
         applyStoredSortPreferences()
         isUpdatingSilently = false
 
-        let currentSortColumn = self.sortColumn
-        let currentSortAscending = self.sortAscending
-        let currentSearchFilter = isSearch ? self.searchFilter : nil
+        let url = currentDirectory
+        let showsHidden = showsHiddenFiles
+        let column = sortColumn
+        let ascending = sortAscending
+        let needsMonitor = monitoredURL != url
+        let onChange: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor [weak self] in self?.handleFileSystemChange() }
+        }
 
-        // Cancel any previous load and bump generation atomically
         loadTask?.cancel()
-        currentLoadCancelledFlag.wrappedValue = true
-        let cancelledFlag = Atomic<Bool>(wrappedValue: false)
-        currentLoadCancelledFlag = cancelledFlag
+        sortTask?.cancel()
         let generation = nextLoadGeneration()
 
-        loadTask = Task {
-            let result = await Task.detached(priority: .userInitiated) {
-                let item = FileItem(url: url)
-                var errorToReport: Error?
-
-                let success = item.loadChildren(
-                    showsHiddenFiles: showsHidden,
-                    recursive: isSearch,
-                    nameFilter: currentSearchFilter,
-                    isCancelled: { cancelledFlag.wrappedValue },
-                    errorHandler: { errorMsg in
-                        errorToReport = NSError(domain: "FileBrowserDataSource", code: -1, userInfo: [NSLocalizedDescriptionKey: errorMsg])
-                    }
-                )
-
-                if !success && errorToReport == nil {
-                    let exists = FileManager.default.fileExists(atPath: url.path)
-                    let message = exists
-                        ? "Unable to open '\(url.lastPathComponent)'."
-                        : "The folder '\(url.lastPathComponent)' could not be found or is unavailable."
-                    errorToReport = NSError(domain: "FileBrowserDataSource", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
-                }
-
-                if var children = item.children {
-                    Self.sortItemsList(&children, by: currentSortColumn, ascending: currentSortAscending)
-                    item.children = children
-                }
-
-                return (item, errorToReport)
+        loadTask = Task { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) {
+                Self.load(url, showsHidden: showsHidden, column: column, ascending: ascending, onChange: needsMonitor ? onChange : nil)
             }.value
-
-            if Task.isCancelled { return }
-            guard self.isCurrentLoad(generation) else { return }
-
-            let (item, error) = result
-            if let error = error {
-                self.delegate?.dataSource(self, didFailToLoad: error)
-                return
-            }
-
-            self.rootItem = item
-            self.unfilteredItems = item.children ?? []
-
-            // Since background task already sorted using currentSortColumn/Ascending,
-            // we just apply filter and notify delegate once.
-            self.applySearchFilter()
+            guard !Task.isCancelled, let self, self.isCurrentLoad(generation) else { return }
+            self.finishLoad(outcome, requested: url, column: column, ascending: ascending)
         }
     }
-    
+
+    nonisolated private static func load(_ url: URL, showsHidden: Bool, column: String, ascending: Bool,
+                                         onChange: (@Sendable () -> Void)?) -> LoadOutcome {
+        let directory = googleDrivePreferredRoot(for: url) ?? url
+        guard directory == url else { return LoadOutcome(directory: directory) }
+
+        // Start watching before listing, so a change in between is not missed.
+        let monitor = onChange.map { FileSystemMonitor(url: url, callback: $0) }
+        let item = FileItem(url: url)
+        var message: String?
+        let success = item.loadChildren(showsHiddenFiles: showsHidden, errorHandler: { message = $0 })
+        if !success, message == nil {
+            message = FileManager.default.fileExists(atPath: url.path)
+                ? "Unable to open '\(url.lastPathComponent)'."
+                : "The folder '\(url.lastPathComponent)' could not be found or is unavailable."
+        }
+        if let message {
+            let error = NSError(domain: "FileBrowserDataSource", code: -1, userInfo: [NSLocalizedDescriptionKey: message])
+            return LoadOutcome(directory: url, error: error)
+        }
+        if var children = item.children {
+            sortItemsList(&children, by: column, ascending: ascending)
+            item.children = children
+        }
+        return LoadOutcome(directory: url, item: item, monitor: monitor)
+    }
+
+    private func finishLoad(_ outcome: LoadOutcome, requested url: URL, column: String, ascending: Bool) {
+        if outcome.directory != url {
+            // Google Drive shows "My Drive" in place of its mount point.
+            currentDirectory = outcome.directory
+            loadData()
+            return
+        }
+        slowLoadTask?.cancel()
+
+        guard let item = outcome.item else {
+            fileSystemMonitor = nil
+            monitoredURL = nil
+            discardItems()
+            slowLoadTask?.cancel()
+            delegate?.dataSourceDidClearItems(self)
+            if let error = outcome.error { delegate?.dataSource(self, didFailToLoad: error) }
+            return
+        }
+        if let monitor = outcome.monitor {
+            fileSystemMonitor = monitor
+            monitoredURL = url
+        }
+
+        delegate?.dataSourceWillReplaceItems(self)
+        rootItem = item
+        unfilteredItems = item.children ?? []
+        publishItems()
+        // The sort may have been changed while the folder was loading.
+        if column != sortColumn || ascending != sortAscending { sortItems() }
+    }
+
+    private func discardItems() {
+        delegate?.dataSourceWillReplaceItems(self)
+        rootItem = nil
+        unfilteredItems = []
+        slowLoadTask?.cancel()
+        slowLoadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.slowLoadDelayNanoseconds)
+            guard !Task.isCancelled, let self, self.rootItem == nil else { return }
+            self.delegate?.dataSourceDidClearItems(self)
+        }
+    }
+
     // MARK: - Sorting & Filtering
     
     private func applyStoredSortPreferences() {
@@ -194,16 +245,31 @@ class FileBrowserDataSource {
         }
     }
     
+    /// Applies both halves of a sort at once, so the items are sorted only once.
+    func setSort(column: String, ascending: Bool) {
+        guard column != sortColumn || ascending != sortAscending else { return }
+        isUpdatingSilently = true
+        sortColumn = column
+        sortAscending = ascending
+        isUpdatingSilently = false
+        sortItems()
+    }
+
+    private static let maximumSortPreferences = 500
+
+    /// Remembers this folder's sort as `column|asc|time`. The time decides which entries to
+    /// drop once the table is full; entries written before it was stored count as oldest.
     func persistSortPreferences() {
         var prefs = settings.folderSortPreferences
-        prefs[currentDirectory.path] = "\(sortColumn)|\(sortAscending ? "asc" : "desc")"
-        // Every folder the user ever re-sorted would otherwise be remembered (and its path
-        // stored in the preferences plist) forever; keep the table bounded.
-        let maxEntries = 500
-        if prefs.count > maxEntries {
-            for key in prefs.keys.sorted().prefix(prefs.count - maxEntries) where key != currentDirectory.path {
-                prefs.removeValue(forKey: key)
+        prefs[currentDirectory.path] = "\(sortColumn)|\(sortAscending ? "asc" : "desc")|\(Int(Date().timeIntervalSince1970))"
+        let excess = prefs.count - Self.maximumSortPreferences
+        if excess > 0 {
+            func savedAt(_ value: String) -> Int {
+                let parts = value.components(separatedBy: "|")
+                return parts.count > 2 ? Int(parts[2]) ?? 0 : 0
             }
+            let oldest = prefs.filter { $0.key != currentDirectory.path }.sorted { savedAt($0.value) < savedAt($1.value) }
+            for entry in oldest.prefix(excess) { prefs.removeValue(forKey: entry.key) }
         }
         settings.folderSortPreferences = prefs
     }
@@ -254,46 +320,59 @@ class FileBrowserDataSource {
     }
 
     private func sortItems() {
-        measureTime("DataSource: sortItems") {
-            Self.sortItemsList(&unfilteredItems, by: sortColumn, ascending: sortAscending)
+        sortTask?.cancel()
+        let column = sortColumn
+        let ascending = sortAscending
+
+        guard unfilteredItems.count > Self.backgroundSortThreshold else {
+            var sorted = unfilteredItems
+            Self.sortItemsList(&sorted, by: column, ascending: ascending)
+            replaceUnfilteredItems(with: sorted)
+            return
         }
 
-        // Re-apply filter since source order changed
-        applySearchFilter()
+        let items = unfilteredItems
+        let generation = loadGeneration
+        sortTask = Task { [weak self] in
+            let sorted = await Task.detached(priority: .userInitiated) { () -> [FileItem] in
+                var copy = items
+                Self.sortItemsList(&copy, by: column, ascending: ascending)
+                return copy
+            }.value
+            guard !Task.isCancelled, let self, self.isCurrentLoad(generation) else { return }
+            self.replaceUnfilteredItems(with: sorted)
+        }
     }
-    
+
+    private func replaceUnfilteredItems(with items: [FileItem]) {
+        guard rootItem != nil else { return }
+        delegate?.dataSourceWillReplaceItems(self)
+        unfilteredItems = items
+        publishItems()
+    }
+
     private func applySearchFilter() {
-        guard let rootItem = rootItem else { return }
-        
-        measureTime("DataSource: applySearchFilter") {
-            let hasSearchText = searchFilter != nil && !searchFilter!.isEmpty
-            let hasFilterCriteria = filterCriteria.isActive
-            
-            if !(hasSearchText || hasFilterCriteria) {
-                rootItem.children = unfilteredItems
-            } else {
-                rootItem.children = unfilteredItems.filter { item in
-                    if hasSearchText, let searchText = searchFilter {
-                        if !item.name.localizedCaseInsensitiveContains(searchText) { return false }
-                    }
-                    
-                    if hasFilterCriteria {
-                        if !filterCriteria.matches(item) { return false }
-                    }
-                    return true
-                }
-            }
-        }
-        
-        // Notify delegate about the change in visible items
-        if let children = rootItem.children {
-            delegate?.dataSource(self, didLoadItems: children)
-        }
+        guard rootItem != nil else { return }
+        delegate?.dataSourceWillReplaceItems(self)
+        publishItems()
     }
-    
+
+    /// Search and filters narrow the loaded folder. They never change what is loaded, so
+    /// clearing them always brings every item back.
+    private func publishItems() {
+        guard let rootItem else { return }
+        let search = searchFilter ?? ""
+        let criteria = filterCriteria
+        let visible = search.isEmpty && !criteria.isActive ? unfilteredItems : unfilteredItems.filter { item in
+            (search.isEmpty || item.name.localizedCaseInsensitiveContains(search)) && (!criteria.isActive || criteria.matches(item))
+        }
+        rootItem.children = visible
+        delegate?.dataSource(self, didLoadItems: visible)
+    }
+
     // MARK: - Helpers
     
-    private func googleDrivePreferredRoot(for url: URL) -> URL? {
+    nonisolated private static func googleDrivePreferredRoot(for url: URL) -> URL? {
         let fileManager = FileManager.default
         let candidates = [url, url.resolvingSymlinksInPath()]
 

@@ -54,7 +54,11 @@ final class FileBrowserColumnCoordinator: NSObject, NSBrowserDelegate {
         Task { @MainActor [weak self, weak browser] in
             await fileItem.loadChildrenAsync(showsHiddenFiles: showsHidden)
             self?.loadingItems.remove(id)
-            browser?.reloadColumn(browser?.selectedColumn ?? 0)
+            guard let browser, browser.lastColumn >= 0 else { return }
+            // Reload the column that shows this item's children, wherever the selection is now.
+            for column in 0...browser.lastColumn where (browser.parentForItems(inColumn: column) as? FileItem) == fileItem {
+                browser.reloadColumn(column)
+            }
         }
     }
     
@@ -84,22 +88,8 @@ final class FileBrowserColumnCoordinator: NSObject, NSBrowserDelegate {
             return delegate?.rootItem
         }
         
-        guard let browserView = delegate?.browserView else { return nil }
-        
-        let path = browserView.path(toColumn: column)
-        var currentItem = delegate?.rootItem
-        
-        let components = path.components(separatedBy: browserView.pathSeparator)
-        let showExtensions = settings.showFileExtensions
-        
-        for component in components.dropFirst() { // Drop root
-            if let child = currentItem?.children?.first(where: { $0.displayName(showExtensions: showExtensions) == component }) {
-                currentItem = child
-            } else {
-                return nil
-            }
-        }
-        return currentItem
+        guard let browserView = delegate?.browserView, column > 0, column <= browserView.lastColumn else { return nil }
+        return browserView.parentForItems(inColumn: column) as? FileItem
     }
     
     private func columnIndex(atWindowPoint point: NSPoint, in browser: NSBrowser) -> Int {

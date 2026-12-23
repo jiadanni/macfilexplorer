@@ -39,11 +39,6 @@ class FavoritesViewController: NSViewController {
         loadFavorites()
     }
     
-    // Public method to reload if needed
-    func reloadData() {
-        tableView.reloadData()
-    }
-    
     private func setupUI() {
         tableView = NSTableView()
         tableView.headerView = nil
@@ -86,63 +81,49 @@ class FavoritesViewController: NSViewController {
     
     private static let folderGlyph: NSImage = NSImage.mfeSymbol(named: "folder", accessibilityDescription: nil) ?? NSWorkspace.shared.icon(for: .folder)
 
+    /// Shows the user's saved list exactly as saved, or the defaults if nothing was ever saved.
+    ///
+    /// `saveFavorites()` has always stored the complete visible list, so a saved list is used
+    /// as is and a default the user removed stays removed.
     func loadFavorites() {
-        let fileManager = FileManager.default
-        let workspace = NSWorkspace.shared
-        
-        // Default Favorites
-        let homeURL = fileManager.homeDirectoryForCurrentUser
-        let desktopURL = homeURL.appendingPathComponent("Desktop")
-        let documentsURL = homeURL.appendingPathComponent("Documents")
-        let downloadsURL = homeURL.appendingPathComponent("Downloads")
-        let applicationsURL = URL(fileURLWithPath: "/Applications")
-        
-        // Use system icons
-        let folderIcon = Self.folderGlyph
-        let desktopIcon = NSImage.mfeSymbol(named: "desktopcomputer", accessibilityDescription: nil) ?? folderIcon
-        let documentIcon = NSImage.mfeSymbol(named: "doc", accessibilityDescription: nil) ?? folderIcon
-        let downloadIcon = NSImage.mfeSymbol(named: "arrow.down.circle", accessibilityDescription: nil) ?? folderIcon
-        let homeIcon = NSImage.mfeSymbol(named: "house", accessibilityDescription: nil) ?? folderIcon
-        
-        favoriteItems = [
-            SidebarItem(name: "Desktop", url: desktopURL, icon: desktopIcon),
-            SidebarItem(name: "Documents", url: documentsURL, icon: documentIcon),
-            SidebarItem(name: "Downloads", url: downloadsURL, icon: downloadIcon),
-            SidebarItem(name: "Applications", url: applicationsURL, icon: NSImage.mfeSymbol(named: "square.grid.2x2", accessibilityDescription: nil) ?? workspace.icon(forFile: applicationsURL.path)),
-            SidebarItem(name: "Home", url: homeURL, icon: homeIcon)
-        ]
-        
-        loadFavoritesFromDefaults()
-        
+        let savedPaths = settings.sidebarFavorites
+        let hasSavedList = !savedPaths.isEmpty || settings.value(forKey: UserDefaults.Keys.sidebarFavorites.rawValue) != nil
+        favoriteItems = hasSavedList ? savedPaths.map(Self.item(forPath:)) : Self.defaultItems
         tableView.reloadData()
     }
-    
-    private func loadFavoritesFromDefaults() {
-        // Use injected settings
-        let savedPaths = settings.sidebarFavorites
-        let workspace = NSWorkspace.shared
-        for path in savedPaths {
-            let url = URL(fileURLWithPath: path)
-            let icon = url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                ? Self.folderGlyph
-                : workspace.icon(forFile: path)
-            let name = url.lastPathComponent
-            if !favoriteItems.contains(where: { $0.url == url }) {
-                favoriteItems.append(SidebarItem(name: name, url: url, icon: icon))
-            }
+
+    private static var defaultItems: [SidebarItem] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        func item(_ name: String, _ url: URL, symbol: String) -> SidebarItem {
+            SidebarItem(name: name, url: url, icon: NSImage.mfeSymbol(named: symbol, accessibilityDescription: nil) ?? folderGlyph)
         }
+        return [
+            item("Desktop", home.appendingPathComponent("Desktop"), symbol: "desktopcomputer"),
+            item("Documents", home.appendingPathComponent("Documents"), symbol: "doc"),
+            item("Downloads", home.appendingPathComponent("Downloads"), symbol: "arrow.down.circle"),
+            item("Applications", URL(fileURLWithPath: "/Applications"), symbol: "square.grid.2x2"),
+            item("Home", home, symbol: "house")
+        ]
     }
-    
+
+    /// Standard folders keep their name and symbol; anything else is shown as a plain item.
+    private static func item(forPath path: String) -> SidebarItem {
+        if let standard = defaultItems.first(where: { $0.url.path == path }) { return standard }
+        let url = URL(fileURLWithPath: path)
+        let isDirectory = url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        return SidebarItem(name: url.lastPathComponent, url: url, icon: isDirectory ? folderGlyph : NSWorkspace.shared.icon(forFile: path))
+    }
+
     func saveFavorites() {
         let favoritePaths = favoriteItems.map { $0.url.path }
         // Update settings directly (already references the same object)
         settings.sidebarFavorites = favoritePaths
     }
 
-             func addFavorite(item: FileItem) {
-        let icon = item.isDirectory ? Self.folderGlyph : item.icon(useGrayscale: SettingsStore.shared.useGrayscaleIcons)
+    func addFavorite(item: FileItem) {
+        let icon = item.isDirectory ? Self.folderGlyph : item.icon(useGrayscale: settings.useGrayscaleIcons)
         let sidebarItem = SidebarItem(name: item.name, url: item.url, icon: icon)
-        if !favoriteItems.contains(where: { $0.url == sidebarItem.url }) {
+        if !favoriteItems.contains(where: { $0.url.path == sidebarItem.url.path }) {
             favoriteItems.append(sidebarItem)
             tableView.reloadData()
             saveFavorites()
@@ -318,6 +299,10 @@ extension FavoritesViewController: NSMenuDelegate {
 
 // MARK: - SettingsStoreDelegate
 extension FavoritesViewController: SettingsStoreDelegate {
+    func settingsStoreDidUpdateIconAppearance(_ settingsStore: SettingsStoreProtocol) {
+        tableView.reloadData()
+    }
+
     func settingsStoreDidUpdateAccentColor(_ settingsStore: SettingsStoreProtocol) {
         tableView.reloadData()
     }

@@ -34,6 +34,11 @@ final class FileBrowserStateHandler: NSObject, @preconcurrency SettingsStoreDele
         viewController?.refreshCurrentDirectory()
     }
     
+    func settingsStore(_ settingsStore: SettingsStoreProtocol, didChangeValuesForKeys keys: Set<UserDefaults.Keys>) {
+        if keys.contains(.showStatusBar) { viewController?.applyStatusBarVisibility() }
+        if keys.contains(.showFolderSizes) { viewController?.refreshCurrentDirectory() }
+    }
+    
     // MARK: - HiddenFilesVisibilityDelegate
     
     @MainActor func hiddenFilesVisibilityDidChange(isVisible: Bool) {

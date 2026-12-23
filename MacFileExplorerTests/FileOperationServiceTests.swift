@@ -17,11 +17,13 @@ final class FileOperationServiceTests: XCTestCase {
         super.tearDown()
     }
 
-    func testDuplicateFileAndUndo() throws {
+    func testDuplicateFileAndUndo() async throws {
         let fileURL = tempDirectory.appendingPathComponent("test.txt")
         try "Hello World".write(to: fileURL, atomically: true, encoding: .utf8)
 
-        let (dupURL, undoRecord) = try FileOperationService.duplicate(url: fileURL)
+        let result = await FileOperation(duplicating: [fileURL]).run()
+        let dupURL = try XCTUnwrap(result.destinationURLs.first)
+        let undoRecord = try XCTUnwrap(result.undoRecord)
         XCTAssertTrue(FileManager.default.fileExists(atPath: dupURL.path))
         XCTAssertEqual(try String(contentsOf: dupURL, encoding: .utf8), "Hello World")
 

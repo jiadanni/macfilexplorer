@@ -62,13 +62,13 @@ class FileBrowserActionHelper {
             let configuration = NSWorkspace.OpenConfiguration()
             NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: configuration) { _, error in
                 if let error = error {
-                    debugLog("Failed to open file with app: \(error)")
+                    logError("Opening a file failed", detail: "\(error)")
                 }
             }
         } else {
             let success = NSWorkspace.shared.openFile(url.path, withApplication: appURL.path)
             if !success {
-                debugLog("Failed to open file with app: \(appURL.path)")
+                logError("Opening a file failed", detail: appURL.path)
             }
         }
     }
@@ -100,12 +100,6 @@ class FileBrowserActionHelper {
 // MARK: - File Operations
 
 extension FileBrowserActionHelper {
-    
-    /// Duplicates a file or folder.
-    static func duplicate(_ url: URL) throws -> URL {
-        let (newURL, _) = try FileOperationService.duplicate(url: url)
-        return newURL
-    }
     
     /// Gets file system attributes for status bar display.
     static func getFileInfo(_ url: URL) -> (count: Int, size: UInt64) {

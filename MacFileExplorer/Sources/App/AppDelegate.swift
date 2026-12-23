@@ -101,9 +101,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
         editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
         editMenu.addItem(NSMenuItem.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(cutSelection(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(copySelection(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(pasteSelection(_:)), keyEquivalent: "v")
+        // Nil targets: text fields and the terminal edit text, a focused pane acts on files.
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(NSMenuItem.separator())
         editMenu.addItem(withTitle: "Select All", action: #selector(NSStandardKeyBindingResponding.selectAll(_:)), keyEquivalent: "a")
         editMenu.addItem(NSMenuItem.separator())
@@ -140,11 +141,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
         // Helper to check if menu item should be shown
         let settings = SettingsStore.shared
         func shouldShow(_ key: UserDefaults.Keys, defaultValue: Bool = false) -> Bool {
-            if let stored = settings.value(forKey: key.rawValue) as? Bool {
-                return stored
-            }
-            UserDefaults.standard.set(defaultValue, forKey: key.rawValue)
-            return defaultValue
+            settings.value(forKey: key.rawValue) as? Bool ?? defaultValue
         }
 
         // Add location shortcuts based on settings
@@ -251,6 +248,31 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
         }
     }
 
+    /// Stopping a copy half-way would leave a partial file, so finish cleaning up before quitting.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let operations = ActiveFileOperations.shared
+        guard !operations.isEmpty else { return .terminateNow }
+
+        let alert = NSAlert()
+        alert.messageText = L10n.text("Files are still being copied or moved")
+        alert.informativeText = L10n.text("If you quit now, the item in progress is removed from the destination. Finished items stay.")
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: L10n.text("Keep Working"))
+        alert.addButton(withTitle: L10n.text("Stop and Quit"))
+        let shouldQuit = alert.runModal() == .alertSecondButtonReturn
+        guard shouldQuit else {
+            // Closing the last window also ends up here; bring it back so progress is visible.
+            windowController?.window?.makeKeyAndOrderFront(nil)
+            return .terminateCancel
+        }
+
+        Task { @MainActor in
+            await operations.cancelAllAndWait()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ aNotification: Notification) {
         // Release security-scoped resources
         PermissionsManager.shared.stopAccessingAllSecurityScoped()
@@ -271,23 +293,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, SettingsStoreDelegate {
     }
 
     @IBAction func closeTab(_ sender: Any?) {
-        windowController?.closeCurrentTab()
+        // ⌘W belongs to the window in front, which may be Settings or About.
+        if let keyWindow = NSApp.keyWindow, keyWindow !== windowController?.window, !keyWindow.isSheet {
+            keyWindow.performClose(sender)
+        } else {
+            windowController?.closeCurrentTab()
+        }
     }
 
     @IBAction func toggleTerminal(_ sender: Any?) {
         windowController?.toggleTerminal()
-    }
-
-    @IBAction func cutSelection(_ sender: Any?) {
-        windowController?.cutSelection()
-    }
-
-    @IBAction func copySelection(_ sender: Any?) {
-        windowController?.copySelection()
-    }
-
-    @IBAction func pasteSelection(_ sender: Any?) {
-        windowController?.pasteSelection()
     }
 
     // MARK: - View Menu Actions

@@ -11,6 +11,8 @@ protocol StorageListViewDelegate: AnyObject {
     func listViewDidSelectItem(_ item: StorageItem)
     func listViewDidDoubleClickItem(_ item: StorageItem)
     func listViewDidRequestAction(_ action: StorageAction, items: [StorageItem])
+    /// The list now shows a different folder of the scanned tree.
+    func listViewDidChangeLocation(canGoBack: Bool)
 }
 
 enum StorageAction {
@@ -35,6 +37,15 @@ class StorageListViewController: NSViewController {
     private var currentItem: StorageItem?
     private var displayedItems: [StorageItem] = []
     private var filteredItems: [StorageItem] = []
+    /// Items the open context menu acts on, fixed when the menu opens.
+    private var menuItems: [StorageItem] = []
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .short
+        return formatter
+    }()
 
     private var searchText: String = "" {
         didSet {
@@ -155,19 +166,27 @@ class StorageListViewController: NSViewController {
     // MARK: - Public Methods
 
     func setRootItem(_ item: StorageItem) {
-        currentItem = item
-        displayedItems = item.children
-        applyFilter()
-        updateBreadcrumb()
+        show(item)
     }
 
     func drillDown(to item: StorageItem) {
         guard item.isDirectory else { return }
+        show(item)
+    }
+
+    private func show(_ item: StorageItem) {
         currentItem = item
         displayedItems = item.children
         applyFilter()
+        tableView.deselectAll(nil)
         updateBreadcrumb()
+        delegate?.listViewDidChangeLocation(canGoBack: canDrillUp)
     }
+
+    var canDrillUp: Bool { currentItem?.parent != nil }
+
+    /// Names in display order (for tests).
+    var visibleItemNames: [String] { filteredItems.map { $0.name } }
 
     func drillUp() {
         guard let parent = currentItem?.parent else { return }
@@ -181,6 +200,13 @@ class StorageListViewController: NSViewController {
     func selectedItems() -> [StorageItem] {
         let indexes = tableView.selectedRowIndexes
         return indexes.compactMap { filteredItems[safe: $0] }
+    }
+
+    /// The items a context menu applies to: the whole selection if the clicked row is part of
+    /// it, otherwise only the clicked row. `clickedRow` is negative when no row was clicked.
+    static func menuTargets(clickedRow: Int, selectedRows: IndexSet, items: [StorageItem]) -> [StorageItem] {
+        let rows = clickedRow < 0 || selectedRows.contains(clickedRow) ? selectedRows : IndexSet(integer: clickedRow)
+        return rows.compactMap { items[safe: $0] }
     }
 
     // MARK: - Private Methods
@@ -199,30 +225,30 @@ class StorageListViewController: NSViewController {
     }
 
     private func applySorting() {
-        filteredItems.sort { lhs, rhs in
-            let result: Bool
+        filteredItems.sort { Self.isOrdered($0, before: $1, column: sortColumn, ascending: sortAscending) }
+    }
 
-            switch sortColumn {
-            case "name":
-                result = lhs.name.safeLocalizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-            case "size":
-                result = lhs.totalSize < rhs.totalSize
-            case "percentage":
-                result = lhs.percentage < rhs.percentage
-            case "items":
-                result = lhs.fileCount < rhs.fileCount
-            case "modified":
-                let lhsDate = lhs.modificationDate ?? Date.distantPast
-                let rhsDate = rhs.modificationDate ?? Date.distantPast
-                result = lhsDate < rhsDate
-            case "type":
-                result = lhs.category.rawValue.safeLocalizedCaseInsensitiveCompare(rhs.category.rawValue) == .orderedAscending
-            default:
-                result = false
-            }
-
-            return sortAscending ? result : !result
+    /// Strict weak ordering in both directions; equal values fall back to the name.
+    static func isOrdered(_ lhs: StorageItem, before rhs: StorageItem, column: String, ascending: Bool) -> Bool {
+        func order<T: Comparable>(_ left: T, _ right: T) -> ComparisonResult {
+            if left < right { return .orderedAscending }
+            return right < left ? .orderedDescending : .orderedSame
         }
+
+        let byName = lhs.name.safeLocalizedCaseInsensitiveCompare(rhs.name)
+        let result: ComparisonResult
+        switch column {
+        case "name": result = byName
+        case "size": result = order(lhs.totalSize, rhs.totalSize)
+        case "percentage": result = order(lhs.percentage, rhs.percentage)
+        case "items": result = order(lhs.fileCount, rhs.fileCount)
+        case "modified": result = order(lhs.modificationDate ?? .distantPast, rhs.modificationDate ?? .distantPast)
+        case "type": result = lhs.category.rawValue.safeLocalizedCaseInsensitiveCompare(rhs.category.rawValue)
+        default: result = .orderedSame
+        }
+
+        if result == .orderedSame { return byName == .orderedAscending }
+        return result == (ascending ? .orderedAscending : .orderedDescending)
     }
 
     private func updateBreadcrumb() {
@@ -256,33 +282,27 @@ class StorageListViewController: NSViewController {
     // MARK: - Context Menu Actions
 
     @objc private func openAction(_ sender: Any) {
-        let items = selectedItems()
-        delegate?.listViewDidRequestAction(.open, items: items)
+        delegate?.listViewDidRequestAction(.open, items: menuItems)
     }
 
     @objc private func quickLookAction(_ sender: Any) {
-        let items = selectedItems()
-        delegate?.listViewDidRequestAction(.quickLook, items: items)
+        delegate?.listViewDidRequestAction(.quickLook, items: menuItems)
     }
 
     @objc private func showInMainViewerAction(_ sender: Any) {
-        let items = selectedItems()
-        delegate?.listViewDidRequestAction(.showInMainViewer, items: items)
+        delegate?.listViewDidRequestAction(.showInMainViewer, items: menuItems)
     }
 
     @objc private func moveToTrashAction(_ sender: Any) {
-        let items = selectedItems()
-        delegate?.listViewDidRequestAction(.moveToTrash, items: items)
+        delegate?.listViewDidRequestAction(.moveToTrash, items: menuItems)
     }
 
     @objc private func revealInFinderAction(_ sender: Any) {
-        let items = selectedItems()
-        delegate?.listViewDidRequestAction(.revealInFinder, items: items)
+        delegate?.listViewDidRequestAction(.revealInFinder, items: menuItems)
     }
 
     @objc private func copyPathAction(_ sender: Any) {
-        let items = selectedItems()
-        delegate?.listViewDidRequestAction(.copyPath, items: items)
+        delegate?.listViewDidRequestAction(.copyPath, items: menuItems)
     }
 }
 
@@ -346,10 +366,7 @@ extension StorageListViewController: NSTableViewDelegate {
             cellView.textField?.stringValue = item.isDirectory ? "\(item.fileCount) files" : "-"
         case "modified":
             if let date = item.modificationDate {
-                let formatter = DateFormatter()
-                formatter.dateStyle = .short
-                formatter.timeStyle = .short
-                cellView.textField?.stringValue = formatter.string(from: date)
+                cellView.textField?.stringValue = Self.dateFormatter.string(from: date)
             } else {
                 cellView.textField?.stringValue = "-"
             }
@@ -373,7 +390,8 @@ extension StorageListViewController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        guard !selectedItems().isEmpty else { return }
+        menuItems = Self.menuTargets(clickedRow: tableView.clickedRow, selectedRows: tableView.selectedRowIndexes, items: filteredItems)
+        guard !menuItems.isEmpty else { return }
 
         menu.addItem(withTitle: "Open", action: #selector(openAction(_:)), keyEquivalent: "")
         menu.addItem(withTitle: "Quick Look", action: #selector(quickLookAction(_:)), keyEquivalent: "")

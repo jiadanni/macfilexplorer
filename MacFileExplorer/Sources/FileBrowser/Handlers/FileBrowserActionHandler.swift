@@ -105,20 +105,7 @@ final class FileBrowserActionHandler: NSObject, FileBrowserInteractionDelegate, 
         return viewController?.selectionCoordinator.selectedItems() ?? []
     }
     
-    var currentViewMode: ViewMode {
-        return viewController?.currentViewMode ?? .list
-    }
-    
-    var isFreeFormEnabled: Bool {
-        get { return viewController?.isFreeFormEnabled ?? false }
-        set { viewController?.isFreeFormEnabled = newValue }
-    }
-    
     var collectionView: NSCollectionView? {
         return viewController?.collectionView
-    }
-    
-    var freeFormLayout: FreeFormCollectionViewLayout? {
-        return viewController?.freeFormLayout
     }
 }

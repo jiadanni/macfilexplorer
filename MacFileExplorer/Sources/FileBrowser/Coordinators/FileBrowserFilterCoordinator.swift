@@ -41,7 +41,7 @@ class FileBrowserFilterCoordinator: NSObject {
             do {
                 currentFilterCriteria = try JSONDecoder().decode(FilterCriteria.self, from: savedCriteria)
             } catch {
-                debugLog("[FilterCoordinator] Failed to decode saved filter criteria: \(error.localizedDescription). Using defaults.")
+                logError("Reading the saved filter failed", detail: "\(error)")
                 currentFilterCriteria = FilterCriteria()
             }
         }

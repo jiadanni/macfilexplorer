@@ -1,6 +1,6 @@
 import Cocoa
 
-class MainWindowController: NSWindowController, SplitViewControllerDelegate, SplitPaneViewControllerDelegate {
+class MainWindowController: NSWindowController, SplitViewControllerDelegate {
 
     private var splitViewController: SplitViewController?
     private var windowControlAppearanceObserver: NSObjectProtocol?
@@ -52,17 +52,13 @@ class MainWindowController: NSWindowController, SplitViewControllerDelegate, Spl
 
         // Apply custom traffic light appearance per user setting
         WindowTrafficLightManager.shared.applyToAllWindows()
-        windowControlAppearanceObserver = NotificationCenter.default.addObserver(forName: Notification.Name("didChangeWindowControlAppearance"), object: nil, queue: .main) { _ in
+        windowControlAppearanceObserver = NotificationCenter.default.addObserver(forName: .didChangeWindowControlAppearance, object: nil, queue: .main) { _ in
             WindowTrafficLightManager.shared.applyToAllWindows()
         }
         // Setup Split View Controller
         let newSplitViewController = SplitViewController()
         newSplitViewController.delegate = self // Set delegate
         splitViewController = newSplitViewController
-
-        if let splitVC = splitViewController?.splitViewItems.first?.viewController as? SplitPaneViewController {
-            splitVC.delegate = self
-        }
 
         // IMPORTANT: Set as contentViewController instead of manually adding as subview
         // This ensures proper window resizing behavior
@@ -109,18 +105,6 @@ class MainWindowController: NSWindowController, SplitViewControllerDelegate, Spl
 
     func toggleTerminal() {
         splitViewController?.toggleTerminal()
-    }
-
-    func cutSelection() {
-        splitViewController?.cutSelection()
-    }
-
-    func copySelection() {
-        splitViewController?.copySelection()
-    }
-
-    func pasteSelection() {
-        splitViewController?.pasteSelection()
     }
 
     func setViewMode(_ viewMode: ViewMode) {
@@ -171,31 +155,5 @@ class MainWindowController: NSWindowController, SplitViewControllerDelegate, Spl
 
     func splitViewController(_ splitViewController: SplitViewController, didUpdateDiskSpace diskSpace: String?) {
         // Status bar is now managed by each FileBrowserViewController
-    }
-
-    // MARK: - SplitPaneViewControllerDelegate
-
-    func splitPaneDirectoryDidChange(to path: String) {
-        window?.title = path
-    }
-
-    func splitPaneOpenInNewTab(url: URL) {
-        splitViewController?.addNewTab()
-    }
-
-    func splitPane(_ splitPane: SplitPaneViewController, didUpdateSelection selectedCount: Int, totalSize: Int64) {
-        // Status bar is now managed by each FileBrowserViewController
-    }
-
-    func splitPane(_ splitPane: SplitPaneViewController, didUpdateDiskSpace diskSpace: String?) {
-        // Status bar is now managed by each FileBrowserViewController
-    }
-
-    func splitPaneDidRequestAddToFavorites(item: FileItem) {
-        splitViewController?.sidebarViewController?.addFavorite(item: item)
-    }
-    
-    func splitPaneDidRequestOpenTerminal(at path: String) {
-        splitViewController?.showTerminal(at: path)
     }
 }

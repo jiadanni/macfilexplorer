@@ -12,11 +12,11 @@ class GettingStartedWidgetView: StartWidgetView {
     private var tasksStack: NSStackView!
     private var messageLabel: NSTextField!
 
-    private var suggestions: [(id: String, title: String)] = [
-        ("pinFolder", "Pin your favorite folders for quick access"),
-        ("grantAccess", "Grant folder access to open protected folders"),
-        ("tryStorage", "Try the Storage Analyzer to find what's taking up space"),
-        ("customize", "Customize your toolbar and sidebar to your liking")
+    private let suggestions = [
+        "Pin your favorite folders for quick access",
+        "Grant folder access to open protected folders",
+        "Try the Storage Analyzer to find what's taking up space",
+        "Customize your toolbar and sidebar to your liking"
     ]
 
     init() {
@@ -47,7 +47,7 @@ class GettingStartedWidgetView: StartWidgetView {
         contentView.addSubview(tasksStack)
 
         for suggestion in suggestions {
-            let suggestionView = createSuggestionView(suggestion: suggestion)
+            let suggestionView = createSuggestionView(title: suggestion)
             tasksStack.addArrangedSubview(suggestionView)
         }
 
@@ -63,7 +63,7 @@ class GettingStartedWidgetView: StartWidgetView {
         ])
     }
 
-    private func createSuggestionView(suggestion: (id: String, title: String)) -> NSView {
+    private func createSuggestionView(title: String) -> NSView {
         let container = NSView()
 
         // Bullet point
@@ -72,7 +72,7 @@ class GettingStartedWidgetView: StartWidgetView {
         container.addSubview(bullet)
         
         // Suggestion text
-        let label = AppDesignSystem.createLabel(text: suggestion.title, style: .body)
+        let label = AppDesignSystem.createLabel(text: title, style: .body)
         label.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(label)
 
@@ -88,13 +88,5 @@ class GettingStartedWidgetView: StartWidgetView {
         ])
 
         return container
-    }
-
-    func markTaskCompleted(id: String) {
-        // No-op now that we removed checkboxes
-    }
-
-    override func refresh() {
-        // No refresh needed for static suggestions
     }
 }

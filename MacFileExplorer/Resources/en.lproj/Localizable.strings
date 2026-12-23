@@ -35,7 +35,7 @@
 "Close Preview" = "Close Preview";
 "Close Terminal" = "Close Terminal";
 "Columns View" = "Columns View";
-"Columns View (⌘3)" = "Columns View (⌘3)";
+"Columns View (⌘4)" = "Columns View (⌘4)";
 "Complete!" = "Complete!";
 "Connect" = "Connect";
 "Connect Anyway" = "Connect Anyway";
@@ -51,7 +51,6 @@
 "Documents" = "Documents";
 "Earliest modified date" = "Earliest modified date";
 "Eject All Drives" = "Eject All Drives";
-"Ejected %@ volume(s)" = "Ejected %@ volume(s)";
 "Enter the server address (e.g., smb://server.local or afp://server.com)" = "Enter the server address (e.g., smb://server.local or afp://server.com)";
 "Error" = "Error";
 "Favorites" = "Favorites";
@@ -67,7 +66,7 @@
 "Hide Terminal" = "Hide Terminal";
 "Icon grid" = "Icon grid";
 "Icons View" = "Icons View";
-"Icons View (⌘2)" = "Icons View (⌘2)";
+"Icons View (⌘3)" = "Icons View (⌘3)";
 "Images" = "Images";
 "Invalid server address format." = "Invalid server address format.";
 "Invalid server address. Please use format: smb://server/share or afp://server/share" = "Invalid server address. Please use format: smb://server/share or afp://server/share";
@@ -147,9 +146,27 @@
 "View Mode" = "View Mode";
 "Where" = "Where";
 "Windows List View" = "Windows List View";
-"Windows List View (⌘4)" = "Windows List View (⌘4)";
+"Windows List View (⌘5)" = "Windows List View (⌘5)";
 "Zoom level" = "Zoom level";
 "Zoom percentage" = "Zoom percentage";
 "item" = "item";
 "items" = "items";
 "smb://server.local/share" = "smb://server.local/share";
+
+"Cancelling…" = "Cancelling…";
+"Copy" = "Copy";
+"Duplicate" = "Duplicate";
+"Eject All" = "Eject All";
+"Eject all external volumes?" = "Eject all external volumes?";
+"Files are still being copied or moved" = "Files are still being copied or moved";
+"Filter Files (active)" = "Filter Files (active)";
+"If you quit now, the item in progress is removed from the destination. Finished items stay." = "If you quit now, the item in progress is removed from the destination. Finished items stay.";
+"Keep Working" = "Keep Working";
+"Move" = "Move";
+"Move to Trash" = "Move to Trash";
+"Preview unavailable: this file could not be read." = "Preview unavailable: this file could not be read.";
+"Remove from Favorites" = "Remove from Favorites";
+"Some changes could not be undone" = "Some changes could not be undone";
+"Some volumes could not be ejected" = "Some volumes could not be ejected";
+"Stop and Quit" = "Stop and Quit";
+"There are no external volumes to eject" = "There are no external volumes to eject";

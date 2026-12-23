@@ -16,6 +16,9 @@ protocol FileBrowserContextMenuDelegate: AnyObject {
     func openFile(_ url: URL, withApplication: URL?)
     func openInNewTab(url: URL)
     func performFileOperation(_ operation: FileOperationType, items: [URL], destination: URL?)
+    func registerUndo(_ record: FileOperationService.UndoRecord, actionName: String)
+    func openItem(_ item: FileItem)
+    func columnVisibilityDidChange()
     func addToFavorites(item: FileItem)
     func openInTerminal()
     func closePane()
@@ -187,15 +190,17 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
         guard let delegate = delegate else { return }
         let items = delegate.getSelectedItems()
 
-        // Actually, let's keep it simple: delegate handles the actual implementation
         if items.count == 1, let item = items.first {
-            if item.isDirectory {
-                delegate.refreshDirectory() // Navigation is complex, better to delegate back
-            } else {
-                delegate.openFile(item.url, withApplication: nil)
-            }
+            delegate.openItem(item)
         } else {
-            for item in items { delegate.openFile(item.url, withApplication: nil) }
+            // One pane can show one folder, so further folders open in tabs.
+            for item in items {
+                if item.isDirectory {
+                    delegate.openInNewTab(url: item.url)
+                } else {
+                    delegate.openFile(item.url, withApplication: nil)
+                }
+            }
         }
     }
     
@@ -356,12 +361,7 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
 
         do {
             let (_, undoRecord) = try FileOperationService.rename(item: item.url, to: newName)
-            if let window = delegate?.getView().window, let undoManager = window.undoManager {
-                undoManager.registerUndo(withTarget: undoManager) { _ in
-                    FileOperationService.undo(undoRecord)
-                }
-                undoManager.setActionName(L10n.text("Rename"))
-            }
+            delegate?.registerUndo(undoRecord, actionName: L10n.text("Rename"))
             delegate?.refreshDirectory()
         } catch {
             delegate?.showError(error.localizedDescription)
@@ -391,12 +391,7 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
         let parent = resolveNewItemParent()
         do {
             let (_, undoRecord) = try FileOperationService.createFolder(in: parent, name: folderName)
-            if let window = delegate?.getView().window, let undoManager = window.undoManager {
-                undoManager.registerUndo(withTarget: undoManager) { _ in
-                    FileOperationService.undo(undoRecord)
-                }
-                undoManager.setActionName(L10n.text("New Folder"))
-            }
+            delegate?.registerUndo(undoRecord, actionName: L10n.text("New Folder"))
             delegate?.refreshDirectory()
         } catch {
             delegate?.showError(error.localizedDescription)
@@ -409,12 +404,7 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
         let parent = resolveNewItemParent()
         do {
             let (_, undoRecord) = try FileOperationService.createFile(in: parent, name: fileName)
-            if let window = delegate?.getView().window, let undoManager = window.undoManager {
-                undoManager.registerUndo(withTarget: undoManager) { _ in
-                    FileOperationService.undo(undoRecord)
-                }
-                undoManager.setActionName(L10n.text("New File"))
-            }
+            delegate?.registerUndo(undoRecord, actionName: L10n.text("New File"))
             delegate?.refreshDirectory()
         } catch {
             delegate?.showError(error.localizedDescription)
@@ -450,21 +440,12 @@ class FileBrowserContextMenuProvider: NSObject, NSMenuDelegate {
         let current = visibility[identifier] ?? true
         visibility[identifier] = !current
         settings.columnVisibility = visibility
-        // Delegate should refresh specific column visibility in UI
-        delegate?.refreshDirectory() 
+        delegate?.columnVisibilityDidChange()
     }
     
     @objc private func handleResetColumns(_ sender: NSMenuItem) {
-        let defaults: [String: Bool] = [
-            AppConfig.ColumnID.name: true,
-            AppConfig.ColumnID.dateModified: true,
-            AppConfig.ColumnID.type: true,
-            AppConfig.ColumnID.size: true,
-            AppConfig.ColumnID.dateCreated: false,
-            "TagsColumn": false
-        ]
-        settings.columnVisibility = defaults
-        delegate?.refreshDirectory()
+        settings.columnVisibility = AppConfig.ColumnID.defaultVisibility
+        delegate?.columnVisibilityDidChange()
     }
 
     @objc private func handleToggleTag(_ sender: NSMenuItem) {

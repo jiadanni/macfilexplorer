@@ -10,6 +10,26 @@ struct SidebarItem {
     let icon: NSImage?
     /// Optional trailing caption, e.g. free space for a volume
     var detail: String?
+    /// Whether the row offers an eject button
+    var isEjectable = false
+}
+
+/// The sidebar sections the user can hide and reorder. Folders always comes last.
+enum SidebarSection: CaseIterable {
+    case favorites
+    case locations
+
+    /// Sections to show, top to bottom.
+    static func visible(in settings: SettingsStoreProtocol) -> [SidebarSection] {
+        // sidebarOrder 0: Favorites, Recents, Locations. 1: Locations, Favorites, Recents.
+        let order: [SidebarSection] = settings.sidebarOrder == 1 ? [.locations, .favorites] : [.favorites, .locations]
+        return order.filter { section in
+            switch section {
+            case .favorites: return settings.showFavorites
+            case .locations: return settings.showLocations
+            }
+        }
+    }
 }
 
 /// Shared row metrics for the sidebar sections so Favorites, Locations and
@@ -79,10 +99,5 @@ class HoverButton: NSButton {
         }
 
         super.draw(dirtyRect)
-    }
-
-    // Update drawing when accent color changes
-    func accentColorDidChange() {
-        needsDisplay = true
     }
 }

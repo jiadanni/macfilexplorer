@@ -24,62 +24,6 @@ class FileBrowserDialogHelper {
         return nil
     }
     
-    /// Presents a folder selection dialog.
-    static func showFolderSelectionDialog(title: String = "Select Folder") -> URL? {
-        let openPanel = NSOpenPanel()
-        openPanel.title = title
-        openPanel.prompt = "Select"
-        openPanel.canChooseFiles = false
-        openPanel.canChooseDirectories = true
-        openPanel.allowsMultipleSelection = false
-        
-        let response = openPanel.runModal()
-        if response == .OK {
-            return openPanel.url
-        }
-        return nil
-    }
-    
-    /// Presents a file selection dialog.
-    static func showFileSelectionDialog(title: String = "Select File", allowsMultiple: Bool = false) -> [URL]? {
-        let openPanel = NSOpenPanel()
-        openPanel.title = title
-        openPanel.prompt = "Select"
-        openPanel.canChooseFiles = true
-        openPanel.canChooseDirectories = false
-        openPanel.allowsMultipleSelection = allowsMultiple
-        
-        let response = openPanel.runModal()
-        if response == .OK {
-            return openPanel.urls.isEmpty ? nil : openPanel.urls
-        }
-        return nil
-    }
-    
-    /// Presents a save dialog.
-    static func showSaveDialog(defaultFilename: String = "Untitled") -> URL? {
-        let savePanel = NSSavePanel()
-        savePanel.nameFieldStringValue = defaultFilename
-        
-        let response = savePanel.runModal()
-        if response == .OK {
-            return savePanel.url
-        }
-        return nil
-    }
-    
-    /// Presents a confirmation dialog.
-    static func showConfirmationDialog(title: String, message: String) -> Bool {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        
-        let response = alert.runModal()
-        return response == .alertFirstButtonReturn
-    }
-    
     /// Presents an error dialog.
     static func showError(title: String, message: String) {
         let alert = NSAlert()
@@ -88,45 +32,6 @@ class FileBrowserDialogHelper {
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
         alert.runModal()
-    }
-    
-    /// Presents a warning dialog.
-    static func showWarning(title: String, message: String) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
-    }
-    
-    /// Presents an info dialog.
-    static func showInfo(title: String, message: String) {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
-    }
-    
-    /// Presents a multi-option dialog.
-    static func showOptionsDialog(title: String, message: String, options: [String], defaultOption: Int = 0) -> Int? {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        
-        for option in options {
-            alert.addButton(withTitle: option)
-        }
-        
-        let response = alert.runModal()
-        let buttonIndex = response.rawValue - 1000 // NSAlertFirstButtonReturn = 1000
-        
-        if buttonIndex >= 0 && buttonIndex < options.count {
-            return buttonIndex
-        }
-        return nil
     }
     
     /// Presents a rename dialog with validation.

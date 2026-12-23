@@ -163,7 +163,7 @@ final class PermissionsManager {
                 let data = try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
                 bookmarkDatas.append(data)
             } catch {
-                debugLog("[PermissionsManager] Failed to create bookmark for migration: \(path) error: \(error)")
+                logError("Migrating a folder permission failed", detail: "\(path): \(error)")
             }
         }
         if !bookmarkDatas.isEmpty {
@@ -216,7 +216,7 @@ final class PermissionsManager {
                 insertActiveURL(resolvedURL)
             }
         } catch {
-            debugLog("[PermissionsManager] Bookmark creation failed in sandbox for \(url.path): \(error)")
+            logError("Saving a folder permission failed", detail: "\(url.path): \(error)")
         }
     }
 
@@ -360,7 +360,7 @@ final class PermissionsManager {
                         updated.append(newData)
                         continue
                     } catch {
-                        debugLog("[PermissionsManager] Failed to refresh stale bookmark for \(url.path): \(error)")
+                        logError("Refreshing a folder permission failed", detail: "\(url.path): \(error)")
                     }
                 }
             }

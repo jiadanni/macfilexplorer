@@ -10,17 +10,18 @@ import Cocoa
 class FavoritesWidgetView: StartWidgetView {
 
     private var addButton: NSView!
-    private let settingsStore: SettingsStoreProtocol = SettingsStore.shared
+    private let settingsStore: SettingsStoreProtocol
 
     private struct FavoriteFolderEntry {
         let name: String
         let icon: String
-        let url: URL?
+        let url: URL
     }
 
     private var defaultFolders: [FavoriteFolderEntry] = []
 
-    init() {
+    init(settings: SettingsStoreProtocol = SettingsStore.shared) {
+        settingsStore = settings
         // Get device name/hostname
         let deviceName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
         super.init(title: deviceName, icon: AppDesignSystem.Icons.folder, dismissible: false)
@@ -29,6 +30,7 @@ class FavoritesWidgetView: StartWidgetView {
     }
 
     required init?(coder: NSCoder) {
+        settingsStore = SettingsStore.shared
         super.init(coder: coder)
         setupDefaultFolders()
         setupContent()
@@ -38,41 +40,35 @@ class FavoritesWidgetView: StartWidgetView {
     }
 
     private func setupDefaultFolders() {
-        // Load saved favorite folders from settings store
+        // If no folders are saved, use root as default
         let savedPaths = settingsStore.favoriteWidgetFolders
-        if !savedPaths.isEmpty {
-            defaultFolders = savedPaths.compactMap { path in
-                let url = URL(fileURLWithPath: path)
-                let name = url.lastPathComponent.isEmpty ? "/" : url.lastPathComponent
-                return FavoriteFolderEntry(name: name, icon: AppDesignSystem.Icons.folder, url: url)
-            }
-        }
-
-        // If no saved folders, use root as default
-        if defaultFolders.isEmpty {
-            defaultFolders = [
-                FavoriteFolderEntry(name: "/", icon: AppDesignSystem.Icons.folder, url: URL(fileURLWithPath: "/"))
-            ]
-        }
+        defaultFolders = (savedPaths.isEmpty ? ["/"] : savedPaths).map { Self.entry(for: URL(fileURLWithPath: $0)) }
     }
 
-    func addFolder(url: URL) {
-        debugLog("FavoritesWidget: addFolder called with url: \(url.path)")
-        // Add to the folders array
+    private static func entry(for url: URL) -> FavoriteFolderEntry {
         let name = url.lastPathComponent.isEmpty ? "/" : url.lastPathComponent
-        let newFolder = FavoriteFolderEntry(name: name, icon: AppDesignSystem.Icons.folder, url: url)
-        defaultFolders.append(newFolder)
-        debugLog("FavoritesWidget: defaultFolders count after append: \(defaultFolders.count)")
+        return FavoriteFolderEntry(name: name, icon: AppDesignSystem.Icons.folder, url: url)
+    }
 
-        // Save to settings store
-        let paths = defaultFolders.compactMap { $0.url?.path }
-        settingsStore.favoriteWidgetFolders = paths
-        debugLog("FavoritesWidget: Saved paths to settings store: \(paths)")
+    /// Adds a folder to the end of the list, unless it is already there.
+    func addFolder(url: URL) {
+        let path = url.standardizedFileURL.path
+        guard !defaultFolders.contains(where: { $0.url.standardizedFileURL.path == path }) else { return }
+        defaultFolders.append(Self.entry(for: url))
+        saveFolders()
+    }
 
-        // Rebuild the widget UI
-        debugLog("FavoritesWidget: About to rebuild content")
+    private func removeFolder(at index: Int) {
+        guard defaultFolders.indices.contains(index) else { return }
+        defaultFolders.remove(at: index)
+        saveFolders()
+    }
+
+    private func saveFolders() {
+        settingsStore.favoriteWidgetFolders = defaultFolders.map { $0.url.path }
+        // An empty list falls back to the root folder.
+        setupDefaultFolders()
         rebuildContent()
-        debugLog("FavoritesWidget: Rebuild complete")
     }
 
     private func rebuildContent() {
@@ -94,8 +90,8 @@ class FavoritesWidgetView: StartWidgetView {
         contentView.addSubview(containerStack)
         
         // Create folder cards
-        for folder in defaultFolders {
-            let card = createFolderCard(name: folder.name, icon: folder.icon, url: folder.url)
+        for (index, folder) in defaultFolders.enumerated() {
+            let card = createFolderCard(name: folder.name, icon: folder.icon, index: index)
             containerStack.addArrangedSubview(card)
         }
         
@@ -111,7 +107,7 @@ class FavoritesWidgetView: StartWidgetView {
         ])
     }
 
-    private func createFolderCard(name: String, icon: String, url: URL?) -> NSView {
+    private func createFolderCard(name: String, icon: String, index: Int) -> NSView {
         let card = NSView()
         // Layer-backing disabled to allow button clicks to work properly
         card.wantsLayer = false
@@ -138,8 +134,10 @@ class FavoritesWidgetView: StartWidgetView {
         button.setButtonType(.momentaryPushIn)
         button.target = self
         button.action = #selector(folderCardTapped(_:))
-        button.tag = defaultFolders.firstIndex(where: { $0.name == name }) ?? 0
+        button.tag = index
         button.translatesAutoresizingMaskIntoConstraints = false
+        button.toolTip = defaultFolders[index].url.path
+        button.menu = createFolderMenu(index: index)
         button.setAccessibilityLabel(name)
         button.setAccessibilityRole(.button)
 
@@ -181,6 +179,18 @@ class FavoritesWidgetView: StartWidgetView {
         card.addTrackingArea(trackingArea)
 
         return card
+    }
+
+    private func createFolderMenu(index: Int) -> NSMenu {
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: L10n.text("Remove from Favorites"), action: #selector(removeFolderTapped(_:)), keyEquivalent: "")
+        item.target = self
+        item.tag = index
+        return menu
+    }
+
+    @objc private func removeFolderTapped(_ sender: NSMenuItem) {
+        removeFolder(at: sender.tag)
     }
 
     private func createAddFavoriteCard() -> NSView {
@@ -248,8 +258,7 @@ class FavoritesWidgetView: StartWidgetView {
     @objc private func folderCardTapped(_ sender: NSButton) {
         let index = sender.tag
         guard index >= 0, index < defaultFolders.count else { return }
-        let folder = defaultFolders[index]
-        guard let url = folder.url else { return }
+        let url = defaultFolders[index].url
 
         // Check if we have permission
         let hasPermission = FileManager.default.isReadableFile(atPath: url.path)

@@ -206,4 +206,13 @@ protocol SettingsStoreProtocol: AnyObject {
     func value(forKey key: String) -> Any?
     func setValue(_ value: Any?, forKey key: String)
     func removeValue(forKey key: String)
+
+    /// Runs several writes and announces them together, once per callback.
+    func performBatchUpdates(_ updates: () throws -> Void) rethrows
+}
+
+extension SettingsStoreProtocol {
+    func performBatchUpdates(_ updates: () throws -> Void) rethrows {
+        try updates()
+    }
 }

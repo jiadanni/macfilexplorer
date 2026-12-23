@@ -22,12 +22,22 @@ class StartViewController: NSViewController {
     private var contentStackView: NSStackView!
 
     // Widgets
-    private var welcomeWidget: WelcomeWidgetView?
     private var favoritesWidget: FavoritesWidgetView!
     private var quickActionsWidget: QuickActionsWidgetView!
     private var gettingStartedWidget: GettingStartedWidgetView?
     private var storageWidget: StorageOverviewWidgetView?
-    private let settingsStore: SettingsStoreProtocol = SettingsStore.shared
+    private let settingsStore: SettingsStoreProtocol
+    private var isEjecting = false
+
+    init(settings: SettingsStoreProtocol = SettingsStore.shared) {
+        settingsStore = settings
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        settingsStore = SettingsStore.shared
+        super.init(coder: coder)
+    }
 
     // MARK: - Lifecycle
 
@@ -114,12 +124,14 @@ class StartViewController: NSViewController {
     }
 
     private func setupWidgets() {
-        // TESTING: Enable widgets one by one
-        gettingStartedWidget = GettingStartedWidgetView()
-        gettingStartedWidget?.delegate = self
-        addWidget(gettingStartedWidget!)
+        if !settingsStore.dismissedWelcome {
+            let widget = GettingStartedWidgetView()
+            widget.delegate = self
+            addWidget(widget)
+            gettingStartedWidget = widget
+        }
 
-        favoritesWidget = FavoritesWidgetView()
+        favoritesWidget = FavoritesWidgetView(settings: settingsStore)
         favoritesWidget.delegate = self
         addWidget(favoritesWidget)
 
@@ -127,14 +139,7 @@ class StartViewController: NSViewController {
         quickActionsWidget.delegate = self
         addWidget(quickActionsWidget)
 
-        // Storage Overview
-        let homeURL = URL(fileURLWithPath: NSHomeDirectory())
-        let hasHomeAccess = FileManager.default.isReadableFile(atPath: homeURL.path)
-        if hasHomeAccess {
-            storageWidget = StorageOverviewWidgetView()
-            storageWidget?.delegate = self
-            addWidget(storageWidget!)
-        }
+        addStorageWidgetIfPossible()
     }
 
     private func addWidget(_ widget: StartWidgetView) {
@@ -150,41 +155,32 @@ class StartViewController: NSViewController {
         widget.animateIn()
     }
 
-    private func checkAllTasksComplete() -> Bool {
-        let tasks = ["pinFolder", "grantAccess", "tryStorage", "customize"]
-        return tasks.allSatisfy { task in
-            settingsStore.value(forKey: "GettingStarted_\(task)") as? Bool ?? false
-        }
-    }
-
     private func observePermissions() {
+        // Permissions are changed in System Settings, so look again when the user comes back.
         NotificationCenter.default.addObserver(
             self,
-            selector: #selector(permissionsChanged),
-            name: .permissionStatusChanged,
+            selector: #selector(applicationDidBecomeActive),
+            name: NSApplication.didBecomeActiveNotification,
             object: nil
         )
     }
 
-    @objc private func permissionsChanged() {
-        refreshWidgets()
+    @objc private func applicationDidBecomeActive() {
+        // Off-screen tabs refresh in viewWillAppear.
+        if view.window != nil { refreshWidgets() }
     }
 
     private func refreshWidgets() {
-        // Refresh storage widget if it exists
+        addStorageWidgetIfPossible()
         storageWidget?.refresh()
-        // Could refresh other widgets that depend on permissions
-        
-        // If storage widget doesn't exist but home access is now granted, add it
-        if storageWidget == nil {
-            let homeURL = URL(fileURLWithPath: NSHomeDirectory())
-            let hasHomeAccess = FileManager.default.isReadableFile(atPath: homeURL.path)
-            if hasHomeAccess {
-                storageWidget = StorageOverviewWidgetView()
-                storageWidget!.delegate = self
-                addWidget(storageWidget!)
-            }
-        }
+    }
+
+    private func addStorageWidgetIfPossible() {
+        guard storageWidget == nil, FileManager.default.isReadableFile(atPath: NSHomeDirectory()) else { return }
+        let widget = StorageOverviewWidgetView()
+        widget.delegate = self
+        addWidget(widget)
+        storageWidget = widget
     }
 
     // MARK: - Actions
@@ -208,25 +204,15 @@ class StartViewController: NSViewController {
         ) { [weak self] granted in
             if granted {
                 self?.handleOpenFolder(folder)
-                self?.gettingStartedWidget?.markTaskCompleted(id: "grantAccess")
             }
         }
     }
 
     private func handleAddFavorite() {
-        debugLog("StartViewController: handleAddFavorite called")
-        debugLog("StartViewController: favoritesWidget is \(favoritesWidget == nil ? "nil" : "set")")
         ContextualPermissionManager.shared.requestCustomFolder { [weak self] url in
-            debugLog("StartViewController: requestCustomFolder completion handler called")
             if let url = url {
-                debugLog("StartViewController: Got URL: \(url.path)")
-                debugLog("StartViewController: favoritesWidget in completion is \(self?.favoritesWidget == nil ? "nil" : "set")")
                 // Add to the Favorites widget on the Start page
                 self?.favoritesWidget?.addFolder(url: url)
-
-                self?.gettingStartedWidget?.markTaskCompleted(id: "pinFolder")
-            } else {
-                debugLog("StartViewController: URL is nil - user cancelled")
             }
         }
     }
@@ -238,28 +224,38 @@ class StartViewController: NSViewController {
         } else if let splitVC = view.window?.contentViewController as? SplitViewController {
             splitVC.openStorageAnalyzerTab()
         }
-        gettingStartedWidget?.markTaskCompleted(id: "tryStorage")
     }
 
     private func handleNewFolder() {
-        // Show folder creation dialog
-        let alert = NSAlert()
-        alert.messageText = L10n.text("Create New Folder")
-        alert.informativeText = L10n.text("Choose a location to create a new folder")
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: L10n.text("Choose Location"))
-        alert.addButton(withTitle: L10n.text("Cancel"))
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.message = L10n.text("Choose a location to create a new folder")
+        panel.prompt = L10n.text("Choose Location")
 
-        if alert.runModal() == .alertFirstButtonReturn {
-            let panel = NSOpenPanel()
-            panel.canChooseFiles = false
-            panel.canChooseDirectories = true
-            panel.allowsMultipleSelection = false
-            panel.prompt = L10n.text("Choose Location")
-
-            panel.begin { _ in
-                // Would create folder here - needs integration with file browser
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let parentURL = panel.url else { return }
+            // Let the panel close before the name dialog opens.
+            Task { @MainActor in
+                guard let name = FileBrowserDialogHelper.showNewFolderDialog() else { return }
+                self?.createFolder(named: name, in: parentURL)
             }
+        }
+        if let window = view.window {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            panel.begin(completionHandler: completion)
+        }
+    }
+
+    /// Creates the folder and opens it, or shows why it could not be created.
+    func createFolder(named name: String, in parentURL: URL) {
+        do {
+            let (newURL, _) = try FileOperationService.createFolder(in: parentURL, name: name)
+            handleOpenFolder(newURL)
+        } catch {
+            ErrorPresenter.presentError(error.localizedDescription, title: L10n.text("Create New Folder"), window: view.window)
         }
     }
 
@@ -275,26 +271,40 @@ class StartViewController: NSViewController {
     }
 
     private func handleEjectAll() {
-        let workspace = NSWorkspace.shared
-        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil)
+        guard !isEjecting else { return }
+        isEjecting = true
+        Task { @MainActor [weak self] in
+            defer { self?.isEjecting = false }
+            let volumes = await Task.detached(priority: .userInitiated) {
+                MountedVolume.ejectAllCandidates(in: MountedVolume.loadAll())
+            }.value
+            guard let self, await self.confirmEject(volumes) else { return }
 
-        var ejected = 0
-        for volume in volumes ?? [] {
-            do {
-                try workspace.unmountAndEjectDevice(at: volume)
-                ejected += 1
-            } catch {
-                debugLog("Failed to eject \(volume): \(error)")
-            }
+            let failures = await Task.detached(priority: .userInitiated) { MountedVolume.eject(volumes) }.value
+            ErrorPresenter.present(failures: failures, title: L10n.text("Some volumes could not be ejected"), window: self.view.window)
         }
+    }
 
-        if ejected > 0 {
-            let alert = NSAlert()
-            alert.messageText = String(format: L10n.text("Ejected %@ volume(s)"), "\(ejected)")
-            alert.alertStyle = .informational
+    /// Names the volumes and asks before ejecting. Says so if there is nothing to eject.
+    private func confirmEject(_ volumes: [MountedVolume]) async -> Bool {
+        let alert = NSAlert()
+        guard !volumes.isEmpty else {
+            alert.messageText = L10n.text("There are no external volumes to eject")
             alert.addButton(withTitle: L10n.text("OK"))
-            alert.runModal()
+            await present(alert)
+            return false
         }
+        alert.messageText = L10n.text("Eject all external volumes?")
+        alert.informativeText = volumes.map { "• \($0.name)" }.joined(separator: "\n")
+        alert.addButton(withTitle: L10n.text("Eject All"))
+        alert.addButton(withTitle: L10n.text("Cancel"))
+        return await present(alert) == .alertFirstButtonReturn
+    }
+
+    @discardableResult
+    private func present(_ alert: NSAlert) async -> NSApplication.ModalResponse {
+        guard let window = view.window else { return alert.runModal() }
+        return await alert.beginSheetModal(for: window)
     }
 }
 
@@ -325,9 +335,6 @@ extension StartViewController: StartWidgetDelegate {
 
         case .newFolder:
             handleNewFolder()
-
-        case .taskCompleted(let taskId):
-            debugLog("Task completed: \(taskId)")
         }
     }
 
@@ -336,7 +343,7 @@ extension StartViewController: StartWidgetDelegate {
     }
 
     func widgetDidRequestDismiss(_ widget: StartWidgetView) {
-        if widget === welcomeWidget {
+        if widget === gettingStartedWidget {
             settingsStore.dismissedWelcome = true
         }
 
@@ -346,10 +353,4 @@ extension StartViewController: StartWidgetDelegate {
             }
         }
     }
-}
-
-// MARK: - Notification Names
-extension Notification.Name {
-    static let sidebarNeedsRefresh = Notification.Name("sidebarNeedsRefresh")
-    static let permissionStatusChanged = Notification.Name("permissionStatusChanged")
 }

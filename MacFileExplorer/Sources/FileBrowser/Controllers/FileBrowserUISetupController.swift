@@ -160,7 +160,7 @@ final class FileBrowserUISetupController {
         outline?.addTableColumn(dateCreatedColumn)
         
         // Tags column
-        let tagsColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("TagsColumn"))
+        let tagsColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(AppConfig.ColumnID.tags))
         tagsColumn.title = "Tags"
         tagsColumn.minWidth = 60
         tagsColumn.width = 100
@@ -210,6 +210,7 @@ final class FileBrowserUISetupController {
         toolbarView.translatesAutoresizingMaskIntoConstraints = false
         splitView.translatesAutoresizingMaskIntoConstraints = false
         statusBarView.translatesAutoresizingMaskIntoConstraints = false
+        let statusBarHeight = statusBarView.heightAnchor.constraint(equalToConstant: StatusBarViewController.height)
 
         NSLayoutConstraint.activate([
             // Toolbar at top
@@ -228,7 +229,8 @@ final class FileBrowserUISetupController {
             statusBarView.leadingAnchor.constraint(equalTo: vc.view.leadingAnchor),
             statusBarView.trailingAnchor.constraint(equalTo: vc.view.trailingAnchor),
             statusBarView.bottomAnchor.constraint(equalTo: vc.view.bottomAnchor),
-            statusBarView.heightAnchor.constraint(equalToConstant: StatusBarViewController.height)
+            statusBarHeight
         ])
+        vc.statusBarHeightConstraint = statusBarHeight
     }
 }

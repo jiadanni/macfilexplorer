@@ -9,6 +9,7 @@ import XCTest
 @testable import MacFileExplorer
 import Foundation
 
+@MainActor
 class FileBrowserViewControllerTests: XCTestCase {
 
     // MARK: - Properties

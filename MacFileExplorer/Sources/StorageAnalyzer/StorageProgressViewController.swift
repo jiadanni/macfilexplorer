@@ -11,6 +11,8 @@ class StorageProgressViewController: NSViewController {
     // MARK: - Properties
 
     var cancelHandler: (() -> Void)?
+    /// Called by the button once the scan is over and it reads "Close".
+    var closeHandler: (() -> Void)?
 
     private var progressIndicator: NSProgressIndicator!
     private var statusLabel: NSTextField!
@@ -143,7 +145,7 @@ class StorageProgressViewController: NSViewController {
         if cancelButton.title == "Cancel" {
             cancelHandler?()
         } else {
-            dismiss(self)
+            closeHandler?()
         }
     }
 

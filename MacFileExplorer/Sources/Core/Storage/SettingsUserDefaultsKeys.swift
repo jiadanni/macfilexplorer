@@ -1,6 +1,5 @@
 import Foundation
 
-// Use AccentColorControls.swift for custom checkbox and popup controls
 extension UserDefaults {
     enum Keys: String, CaseIterable {
         // General Settings
@@ -126,5 +125,22 @@ extension UserDefaults {
         case operationMetricsLog = "operationMetricsLog"
 
         // Use synthesized CaseIterable allCases for completeness.
+
+        /// Default for boolean settings when nothing is stored: the single source for both the
+        /// typed `SettingsStore` accessors and the Preferences checkboxes.
+        var defaultBoolValue: Bool {
+            switch self {
+            case .showFileExtensions, .warnOnExtensionChange, .defaultSortAscending,
+                 .showFavorites, .showRecents, .showLocations, .showStatusBar,
+                 .confirmCopyOperations, .confirmMoveOperations, .confirmDeleteOperations, .showOperationProgress,
+                 .showBackForwardButtons, .showViewModeButton, .showHiddenFilesButton, .showSplitButtons,
+                 .showPreviewPaneButton, .showNewFolderButton, .showSortButton,
+                 .showStorageAnalyzerButton, .showOpenTerminalButton,
+                 .showGoHome, .showGoDownloads, .showContextMenuHotkeys, .openSettingsInTab:
+                return true
+            default:
+                return false
+            }
+        }
     }
 }

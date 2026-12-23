@@ -9,6 +9,14 @@ extension Logger {
     static let terminal = Logger(subsystem: subsystem, category: "terminal")
 }
 
+/// Records a failure in the system log, in release builds too.
+/// `event` is public; `detail` may hold paths, so it is redacted unless a developer opts in.
+func logError(_ event: StaticString, detail: @autoclosure () -> String = "", to logger: Logger = .general) {
+    let text = detail()
+    logger.error("\(event.description, privacy: .public): \(text, privacy: .private)")
+    debugLog("\(event): \(text)")
+}
+
 /// Simple debug logger that avoids argument evaluation in release builds.
 #if DEBUG
 func debugLog(_ message: @autoclosure () -> Any, separator: String = " ", terminator: String = "\n") {
