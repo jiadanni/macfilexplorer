@@ -5,16 +5,28 @@ class LocationsViewController: NSViewController {
     weak var delegate: SidebarDelegate?
     var driveItems: [SidebarItem] = []
     var tableView: NSTableView!
-    private let settings: SettingsStoreProtocol
+    /// Called once, when the volumes have been read for the first time.
+    var onInitialLoad: (() -> Void)?
 
-    init(settings: SettingsStoreProtocol = SettingsStore.shared) {
+    private let settings: SettingsStoreProtocol
+    private let loadVolumes: @Sendable () -> [MountedVolume]
+    private var loadTask: Task<Void, Never>?
+    private var hasLoaded = false
+    /// Row the open context menu belongs to. Kept by value because the list can reload meanwhile.
+    private var menuItem: SidebarItem?
+
+    /// - Parameter loadVolumes: called off the main thread; replaced in tests.
+    init(settings: SettingsStoreProtocol = SettingsStore.shared,
+         loadVolumes: @escaping @Sendable () -> [MountedVolume] = { LocationsViewController.readLocations() }) {
         self.settings = settings
+        self.loadVolumes = loadVolumes
         super.init(nibName: nil, bundle: nil)
         settings.addDelegate(self)
     }
 
     required init?(coder: NSCoder) {
         self.settings = SettingsStore.shared
+        self.loadVolumes = { LocationsViewController.readLocations() }
         super.init(coder: coder)
         settings.addDelegate(self)
     }
@@ -28,13 +40,16 @@ class LocationsViewController: NSViewController {
         super.viewDidLoad()
         loadDrives()
         
-        let workspace = NSWorkspace.shared
-        NotificationCenter.default.addObserver(self, selector: #selector(volumeDidMount(_:)), name: NSWorkspace.didMountNotification, object: workspace)
-        NotificationCenter.default.addObserver(self, selector: #selector(volumeDidUnmount(_:)), name: NSWorkspace.didUnmountNotification, object: workspace)
+        // Workspace notifications are only posted on the workspace's own center.
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            center.addObserver(self, selector: #selector(volumesDidChange(_:)), name: name, object: nil)
+        }
     }
     
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        loadTask?.cancel()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         settings.removeDelegate(self)
     }
     
@@ -44,13 +59,7 @@ class LocationsViewController: NSViewController {
         return rowCount * rowHeight
     }
     
-    @objc private func volumeDidMount(_ notification: Notification) {
-        Task { @MainActor [weak self] in
-            self?.loadDrives()
-        }
-    }
-
-    @objc private func volumeDidUnmount(_ notification: Notification) {
+    @objc private func volumesDidChange(_ notification: Notification) {
         Task { @MainActor [weak self] in
             self?.loadDrives()
         }
@@ -95,57 +104,52 @@ class LocationsViewController: NSViewController {
         ])
     }
     
+    /// Reads the volumes in the background and then updates the list.
+    /// A newer call replaces one that is still running.
     func loadDrives() {
-        let fileManager = FileManager.default
-        let workspace = NSWorkspace.shared
-        
-        driveItems = []
-        
-        // Load mounted volumes
-        if let volumeURLs = fileManager.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeNameKey, .volumeIsRemovableKey, .volumeIsEjectableKey], options: [.skipHiddenVolumes]) {
-            for volumeURL in volumeURLs {
-                do {
-                    let resourceValues = try volumeURL.resourceValues(forKeys: [.volumeNameKey])
-                    let volumeName = resourceValues.volumeName ?? volumeURL.lastPathComponent
-                    let icon = workspace.icon(forFile: volumeURL.path)
-                    driveItems.append(SidebarItem(name: volumeName, url: volumeURL, icon: icon, detail: Self.freeSpaceDescription(for: volumeURL)))
-                } catch {
-                    debugLog("Error reading volume info: \(error)")
-                }
-            }
+        loadTask?.cancel()
+        let loadVolumes = self.loadVolumes
+        loadTask = Task { @MainActor [weak self] in
+            let volumes = await Task.detached(priority: .userInitiated) { loadVolumes() }.value
+            guard let self, !Task.isCancelled else { return }
+            self.show(volumes)
         }
-        
-        // Add Google Drive if it exists in home directory (modern default)
-        // This ensures Google Drive appears in sidebar even if not mounted as a volume
-        if let googleDrivePath = AppConfig.GoogleDrive.homeDirectoryPath {
-            if fileManager.fileExists(atPath: googleDrivePath.path) {
-                // Check if Google Drive is already in the list
-                let alreadyListed = driveItems.contains { 
-                    $0.url.path == googleDrivePath.path || 
-                    $0.name.localizedCaseInsensitiveContains("Google Drive")
-                }
-                
-                if !alreadyListed {
-                    let icon = workspace.icon(forFile: googleDrivePath.path)
-                    driveItems.append(SidebarItem(name: "Google Drive", url: googleDrivePath, icon: icon))
-                    debugLog("✅ Added Google Drive to locations: \(googleDrivePath.path)")
-                }
-            }
-        }
-        
-        // Sort items: mounted volumes first, then Google Drive
-        driveItems.sort { item1, item2 in
-            let isGD1 = item1.name.localizedCaseInsensitiveContains("Google Drive")
-            let isGD2 = item2.name.localizedCaseInsensitiveContains("Google Drive")
-            if isGD1 != isGD2 {
-                return !isGD1 // Non-Google Drive items first
-            }
-            return item1.name.localizedCaseInsensitiveCompare(item2.name) == .orderedAscending
-        }
-        
-        tableView.reloadData()
     }
-    
+
+    private func show(_ volumes: [MountedVolume]) {
+        driveItems = volumes.map { volume in
+            SidebarItem(name: volume.name, url: volume.url, icon: NSWorkspace.shared.icon(forFile: volume.url.path),
+                        detail: volume.detail, isEjectable: volume.isEjectable)
+        }
+        tableView.reloadData()
+
+        if !hasLoaded {
+            hasLoaded = true
+            onInitialLoad?()
+        }
+    }
+
+    /// Mounted volumes by name, then Google Drive. Blocks, so call it off the main thread.
+    private nonisolated static func readLocations() -> [MountedVolume] {
+        var locations = MountedVolume.loadAll()
+
+        // Google Drive's folder in the home directory, unless it is mounted as a volume
+        if let googleDriveURL = AppConfig.GoogleDrive.homeDirectoryPath,
+           FileManager.default.fileExists(atPath: googleDriveURL.path),
+           !locations.contains(where: { $0.url.path == googleDriveURL.path || isGoogleDrive($0) }) {
+            locations.append(MountedVolume(name: "Google Drive", url: googleDriveURL))
+        }
+
+        return locations.sorted { lhs, rhs in
+            if isGoogleDrive(lhs) != isGoogleDrive(rhs) { return isGoogleDrive(rhs) }
+            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+        }
+    }
+
+    private nonisolated static func isGoogleDrive(_ volume: MountedVolume) -> Bool {
+        volume.name.localizedCaseInsensitiveContains("Google Drive")
+    }
+
     @objc private func tableViewClicked(_ sender: NSTableView) {
         let row = sender.clickedRow
         guard row >= 0, row < driveItems.count else { return }
@@ -176,47 +180,34 @@ class LocationsViewController: NSViewController {
     }
     
     @objc private func contextMenuOpen(_ sender: Any) {
-         let row = tableView.clickedRow
-         guard row >= 0, row < driveItems.count else { return }
-         delegate?.sidebarDidSelectLocation(driveItems[row].url)
+         guard let menuItem else { return }
+         delegate?.sidebarDidSelectLocation(menuItem.url)
     }
 
     @objc private func contextMenuOpenInNewTab(_ sender: Any) {
-         let row = tableView.clickedRow
-         guard row >= 0, row < driveItems.count else { return }
+         guard let menuItem else { return }
          if let splitVC = view.window?.contentViewController as? SplitViewController {
-             splitVC.openLocationInNewTab(driveItems[row].url)
+             splitVC.openLocationInNewTab(menuItem.url)
          }
     }
 
     @objc private func contextMenuShowInFinder(_ sender: Any) {
-         let row = tableView.clickedRow
-         guard row >= 0, row < driveItems.count else { return }
-         NSWorkspace.shared.activateFileViewerSelecting([driveItems[row].url])
+         guard let menuItem else { return }
+         NSWorkspace.shared.activateFileViewerSelecting([menuItem.url])
     }
     
     @objc private func contextMenuEject(_ sender: Any) {
-        let row = tableView.clickedRow
-        guard row >= 0, row < driveItems.count else { return }
-        let item = driveItems[row]
-        ejectDrive(item: item)
+        guard let menuItem else { return }
+        ejectDrive(item: menuItem)
     }
     
-    // Eject helper
     func ejectDrive(item: SidebarItem) {
-        do {
-            try NSWorkspace.shared.unmountAndEjectDevice(at: item.url)
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                self?.loadDrives()
-            }
-        } catch {
-            let alert = NSAlert()
-            alert.messageText = "Eject Failed"
-            alert.informativeText = "Could not eject '\(item.name)': \(error.localizedDescription)"
-            alert.alertStyle = .warning
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
+        let volume = MountedVolume(name: item.name, url: item.url)
+        Task { @MainActor [weak self] in
+            let failures = await Task.detached(priority: .userInitiated) { MountedVolume.eject([volume]) }.value
+            // Successful ejects also arrive as an unmount notification; this covers the rest.
+            self?.loadDrives()
+            ErrorPresenter.present(failures: failures, title: "Eject Failed", window: self?.view.window)
         }
     }
     
@@ -224,23 +215,6 @@ class LocationsViewController: NSViewController {
         let row = sender.tag
         guard row >= 0, row < driveItems.count else { return }
         ejectDrive(item: driveItems[row])
-    }
-    
-    /// "105 GB free" for a mounted volume, or nil when capacity is unavailable.
-    static func freeSpaceDescription(for volumeURL: URL) -> String? {
-        guard let values = try? volumeURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-              let bytes = values.volumeAvailableCapacityForImportantUsage, bytes > 0 else { return nil }
-        let formatted = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-        return String(format: L10n.text("%@ free"), formatted)
-    }
-
-    private func isRemovableDrive(url: URL) -> Bool {
-        do {
-            let resourceValues = try url.resourceValues(forKeys: [.volumeIsEjectableKey, .volumeIsRemovableKey])
-            return resourceValues.volumeIsEjectable == true || resourceValues.volumeIsRemovable == true
-        } catch {
-            return false
-        }
     }
 }
 
@@ -272,7 +246,7 @@ extension LocationsViewController: NSTableViewDataSource, NSTableViewDelegate {
 
         // Trailing accessory: eject button for removable drives, otherwise free space
         let accessory: NSView?
-        if isRemovableDrive(url: item.url) {
+        if item.isEjectable {
             let ejectButton = HoverButton()
             ejectButton.translatesAutoresizingMaskIntoConstraints = false
             ejectButton.bezelStyle = .texturedRounded
@@ -344,15 +318,8 @@ extension LocationsViewController: NSMenuDelegate {
          menu.item(withTitle: "Open in New Tab")?.isEnabled = hasSelection
          menu.item(withTitle: "Show in Finder")?.isEnabled = hasSelection
          
-         if hasSelection {
-             let item = driveItems[row]
-             // Check ejectable
-             let isEjectable = isRemovableDrive(url: item.url)
-             menu.item(withTitle: "Eject")?.isHidden = !isEjectable
-             menu.item(withTitle: "Eject")?.isEnabled = isEjectable
-         } else {
-             menu.item(withTitle: "Eject")?.isEnabled = false
-         }
+         menuItem = hasSelection ? driveItems[row] : nil
+         menu.item(withTitle: "Eject")?.isHidden = menuItem?.isEjectable != true
     }
 }
 
