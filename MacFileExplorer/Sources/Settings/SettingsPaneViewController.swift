@@ -17,7 +17,7 @@ class SettingsPaneViewController: NSViewController {
 
     var layout: Layout { .plain }
     var topInset: CGFloat { 20 }
-    var paneBackgroundColor: NSColor? { .controlBackgroundColor }
+    var paneBackgroundColor: NSColor? { AppDesignSystem.Chrome.contentBackground }
     /// Whether `addCheckbox` uses `AccentCheckbox` (no focus ring) or the stock checkbox.
     var usesAccentCheckboxes: Bool { true }
 
@@ -50,8 +50,7 @@ class SettingsPaneViewController: NSViewController {
     }
 
     private func loadPlainView() {
-        let root = NSView()
-        applyBackground(to: root)
+        let root = ChromeSurfaceView(fillColor: paneBackgroundColor ?? .clear)
         view = root
         embedStackView(in: root)
         stackView.bottomAnchor.constraint(lessThanOrEqualTo: root.bottomAnchor, constant: -20).isActive = true
@@ -65,11 +64,11 @@ class SettingsPaneViewController: NSViewController {
         scrollView.borderType = .noBorder
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.drawsBackground = true
-        scrollView.backgroundColor = .controlBackgroundColor
+        scrollView.backgroundColor = AppDesignSystem.Chrome.contentBackground
+        scrollView.automaticallyAdjustsContentInsets = false
         view = scrollView
 
         let content = SettingsContentView()
-        applyBackground(to: content)
         content.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = content
         embedStackView(in: content)
@@ -85,12 +84,6 @@ class SettingsPaneViewController: NSViewController {
         ])
     }
 
-    private func applyBackground(to view: NSView) {
-        guard let color = paneBackgroundColor else { return }
-        view.wantsLayer = true
-        view.layer?.backgroundColor = color.cgColor
-    }
-
     private func embedStackView(in container: NSView) {
         container.addSubview(stackView)
         NSLayoutConstraint.activate([
@@ -103,8 +96,8 @@ class SettingsPaneViewController: NSViewController {
     // MARK: Building blocks
 
     func addTitle(_ text: String, size: CGFloat = NSFont.systemFontSize) {
-        let label = NSTextField(labelWithString: text)
-        label.font = .boldSystemFont(ofSize: size)
+        let label = NSTextField(labelWithString: text.hasSuffix(":") ? String(text.dropLast()) : text)
+        label.font = .systemFont(ofSize: size, weight: .semibold)
         stackView.addArrangedSubview(label)
     }
 

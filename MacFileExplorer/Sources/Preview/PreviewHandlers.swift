@@ -363,7 +363,12 @@ class GenericPreviewHandler: PreviewHandler {
         grid.columnSpacing = 12
         grid.column(at: 1).xPlacement = .trailing
 
-        let stackView = NSStackView(views: [iconView, titleStack, divider, grid])
+        // Takes the free height of a tall pane, so the rows above stay together.
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .vertical)
+
+        let stackView = NSStackView(views: [iconView, titleStack, divider, grid, spacer])
+        stackView.distribution = .fill
         stackView.translatesAutoresizingMaskIntoConstraints = false
         stackView.orientation = .vertical
         stackView.alignment = .centerX

@@ -5,8 +5,6 @@
 "%d %@" = "%d %@";
 "%d of %d selected, %@" = "%d of %d selected, %@";
 "%d%%" = "%d%%";
-"Add favorite folder" = "Add favorite folder";
-"Add to Folder" = "Add to Folder";
 "After:" = "After:";
 "All Files" = "All Files";
 "All files processed successfully" = "All files processed successfully";
@@ -132,7 +130,8 @@
 "Status" = "Status";
 "Storage Analyzer" = "Storage Analyzer";
 "Terminal" = "Terminal";
-"Terminal initializing in %@\n" = "Terminal initializing in %@\n";
+"Pinned Folders" = "Pinned Folders";
+"Add Folder…" = "Add Folder…";
 "Terminal input and output" = "Terminal input and output";
 "This server is already mounted." = "This server is already mounted.";
 "Toggle hidden files" = "Toggle hidden files";

@@ -37,9 +37,6 @@ class PreviewPaneViewController: NSViewController {
     private var headerView: NSView!
     private var titleLabel: NSTextField!
     private var closeButton: NSButton!
-    private final class FlippedView: NSView {
-        override var isFlipped: Bool { true }
-    }
     private var contentScrollView: NSScrollView!
     private var contentView: NSView!
     private var quickActionsView: NSView!
@@ -95,7 +92,7 @@ class PreviewPaneViewController: NSViewController {
 
         let captionLabel = NSTextField(labelWithString: L10n.text("Preview"))
         captionLabel.translatesAutoresizingMaskIntoConstraints = false
-        captionLabel.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        captionLabel.font = AppDesignSystem.Typography.panelTitle
         captionLabel.textColor = .secondaryLabelColor
         captionLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         headerView.addSubview(captionLabel)

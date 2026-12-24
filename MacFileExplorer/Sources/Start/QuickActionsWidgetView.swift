@@ -9,8 +9,6 @@ import Cocoa
 
 class QuickActionsWidgetView: StartWidgetView {
 
-    private var actionsStack: NSStackView!
-
     init() {
         super.init(title: L10n.text("Quick Actions"), icon: AppDesignSystem.Icons.settings, dismissible: false)
         setupContent()
@@ -22,14 +20,6 @@ class QuickActionsWidgetView: StartWidgetView {
     }
 
     override func setupContent() {
-        actionsStack = NSStackView()
-        actionsStack.orientation = .vertical
-        actionsStack.spacing = AppDesignSystem.Spacing.sm
-        actionsStack.alignment = .leading
-        actionsStack.distribution = .fillEqually
-        actionsStack.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(actionsStack)
-
         struct QuickActionEntry {
             let title: String
             let icon: String
@@ -44,44 +34,9 @@ class QuickActionsWidgetView: StartWidgetView {
             QuickActionEntry(title: L10n.text("Eject All Drives"), icon: AppDesignSystem.Icons.eject, action: #selector(ejectAllTapped))
         ]
 
-        for actionInfo in actions {
-            let actionButton = createActionButton(title: actionInfo.title, icon: actionInfo.icon, action: actionInfo.action)
-            actionsStack.addArrangedSubview(actionButton)
-        }
-
-        NSLayoutConstraint.activate([
-            actionsStack.topAnchor.constraint(equalTo: contentView.topAnchor),
-            actionsStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            actionsStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            actionsStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
-        ])
-    }
-
-    private func createActionButton(title: String, icon: String, action: Selector) -> NSView {
-        let container = NSView()
-
-        let button = NSButton()
-        button.title = title
-        button.bezelStyle = .texturedRounded
-        button.image = NSImage.mfeSymbol(named: icon, accessibilityDescription: title)
-        button.imagePosition = .imageLeading
-        button.target = self
-        button.action = action
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.setAccessibilityLabel(title)
-        button.setAccessibilityRole(.button)
-
-        container.addSubview(button)
-
-        NSLayoutConstraint.activate([
-            button.topAnchor.constraint(equalTo: container.topAnchor),
-            button.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            button.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            button.heightAnchor.constraint(equalToConstant: 32)
-        ])
-
-        return container
+        contentView.addFilling(StartTileButton.grid(of: actions.map {
+            StartTileButton(title: $0.title, symbolName: $0.icon, target: self, action: $0.action)
+        }))
     }
 
     @objc private func newFolderTapped() {

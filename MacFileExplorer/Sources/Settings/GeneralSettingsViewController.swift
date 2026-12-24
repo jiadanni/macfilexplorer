@@ -2,7 +2,6 @@ import Cocoa
 
 final class GeneralSettingsViewController: SettingsPaneViewController {
     override var layout: Layout { .scrolling }
-    override var topInset: CGFloat { 0 }
 
     private let startupPathLabel = NSTextField(labelWithString: "")
 

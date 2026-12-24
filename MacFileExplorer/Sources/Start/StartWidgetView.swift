@@ -129,7 +129,6 @@ class StartWidgetView: NSView {
         containerView.addSubview(contentView)
 
         setupConstraints()
-        setupHoverEffect()
         observeAccentColorChanges()
     }
 
@@ -145,7 +144,7 @@ class StartWidgetView: NSView {
             headerView.topAnchor.constraint(equalTo: containerView.topAnchor, constant: AppDesignSystem.Spacing.widgetPadding),
             headerView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: AppDesignSystem.Spacing.widgetPadding),
             headerView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -AppDesignSystem.Spacing.widgetPadding),
-            headerView.heightAnchor.constraint(equalToConstant: 28),
+            headerView.heightAnchor.constraint(equalToConstant: 20),
 
             // Content view
             contentView.topAnchor.constraint(equalTo: headerView.bottomAnchor, constant: AppDesignSystem.Spacing.md),
@@ -159,8 +158,8 @@ class StartWidgetView: NSView {
             constraints.append(contentsOf: [
                 icon.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
                 icon.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
-                icon.widthAnchor.constraint(equalToConstant: 20),
-                icon.heightAnchor.constraint(equalToConstant: 20),
+                icon.widthAnchor.constraint(equalToConstant: 16),
+                icon.heightAnchor.constraint(equalToConstant: 16),
                 titleLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: AppDesignSystem.Spacing.sm)
             ])
         } else {
@@ -186,16 +185,6 @@ class StartWidgetView: NSView {
         NSLayoutConstraint.activate(constraints)
     }
 
-    private func setupHoverEffect() {
-        let trackingArea = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(trackingArea)
-    }
-
     private func observeAccentColorChanges() {
         accentColorObserver = NotificationCenter.default.addObserver(
             forName: .accentColorDidChangeNotification,
@@ -209,24 +198,6 @@ class StartWidgetView: NSView {
     private func updateAccentColors() {
         // Update icon tint color
         iconView?.contentTintColor = AppDesignSystem.Colors.accent
-    }
-
-    // MARK: - Hover Effects
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = AppDesignSystem.Animation.fastDuration
-            containerView.layer?.borderColor = AppDesignSystem.Colors.accent.cgColor
-        })
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = AppDesignSystem.Animation.fastDuration
-            containerView.layer?.borderColor = AppDesignSystem.Colors.widgetBorder.cgColor
-        })
     }
 
     // MARK: - Actions

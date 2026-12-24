@@ -34,6 +34,11 @@ class FileBrowserPreviewPaneCoordinator: NSObject, NSSplitViewDelegate {
     private weak var ownerViewController: NSViewController?
     private(set) var previewPaneViewController: PreviewPaneViewController?
     
+    private static let minimumPreviewWidth: CGFloat = 220
+    private static let minimumListWidth: CGFloat = 240
+    /// True until the saved width has been applied; layout before that must not overwrite it.
+    private var isRestoringWidth = false
+
     /// SSOT: Preview pane visibility
     private(set) var isVisible: Bool = false {
         didSet {
@@ -148,16 +153,23 @@ class FileBrowserPreviewPaneCoordinator: NSObject, NSSplitViewDelegate {
         previewVC.view.translatesAutoresizingMaskIntoConstraints = false
         parentSplitView.addArrangedSubview(previewVC.view)
 
-        previewVC.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 100).isActive = true
+        // Resizing the window changes the file list, not the preview.
+        parentSplitView.setHoldingPriority(.defaultLow + 1, forSubviewAt: parentSplitView.arrangedSubviews.count - 1)
 
         // Restore the saved width once the split view has performed its initial layout
-        if width > 100 {
-            Task { @MainActor in
-                previewVC.view.frame.size.width = self.width
-            }
-        }
+        isRestoringWidth = true
+        Task { @MainActor [weak self] in self?.restoreWidth() }
     }
-    
+
+    private func restoreWidth() {
+        isRestoringWidth = false
+        guard previewPaneViewController != nil, let splitView = parentSplitView, splitView.arrangedSubviews.count > 1 else { return }
+        splitView.layoutSubtreeIfNeeded()
+        let available = splitView.bounds.width - splitView.dividerThickness
+        let previewWidth = max(Self.minimumPreviewWidth, min(width, available / 2))
+        splitView.setPosition(available - previewWidth, ofDividerAt: splitView.arrangedSubviews.count - 2)
+    }
+
     /// Hides the preview pane.
     private func hidePreviewPane() {
         guard let previewVC = previewPaneViewController else { return }
@@ -168,8 +180,16 @@ class FileBrowserPreviewPaneCoordinator: NSObject, NSSplitViewDelegate {
     
     // MARK: - NSSplitViewDelegate
     
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        proposedMinimumPosition + Self.minimumListWidth
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        max(Self.minimumListWidth, proposedMaximumPosition - Self.minimumPreviewWidth)
+    }
+
     func splitViewDidResizeSubviews(_ notification: Notification) {
-        guard isVisible, let pv = previewPaneViewController?.view else { return }
+        guard isVisible, !isRestoringWidth, let pv = previewPaneViewController?.view else { return }
         let newWidth = pv.bounds.width
         if newWidth > 100 && newWidth != width {
             width = newWidth

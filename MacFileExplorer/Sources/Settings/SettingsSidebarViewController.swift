@@ -9,10 +9,7 @@ class SettingsSidebarViewController: NSViewController, NSTableViewDelegate, NSTa
     private var scrollView: NSScrollView!
 
     override func loadView() {
-        let view = NSView()
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-        self.view = view
+        view = ChromeSurfaceView(fillColor: AppDesignSystem.Chrome.contentBackground)
 
         setupTableView()
         setupConstraints()
@@ -33,14 +30,14 @@ class SettingsSidebarViewController: NSViewController, NSTableViewDelegate, NSTa
         tableView.dataSource = self
         tableView.headerView = nil
         tableView.backgroundColor = .clear
-        tableView.intercellSpacing = NSSize(width: 0, height: 5)
-        tableView.style = .sourceList
+        tableView.intercellSpacing = NSSize(width: 0, height: 2)
+        tableView.style = .plain
         tableView.allowsEmptySelection = false
         tableView.allowsMultipleSelection = false
-        tableView.rowHeight = 30
+        tableView.rowHeight = 28
         // Ensure the table view can expand to fill and scroll properly
         tableView.translatesAutoresizingMaskIntoConstraints = true
-        tableView.autoresizingMask = [.width, .height]
+        tableView.autoresizingMask = [.width]
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("SectionColumn"))
         column.width = 200
@@ -48,6 +45,9 @@ class SettingsSidebarViewController: NSViewController, NSTableViewDelegate, NSTa
 
         scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.automaticallyAdjustsContentInsets = false
         scrollView.documentView = tableView
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
@@ -55,13 +55,15 @@ class SettingsSidebarViewController: NSViewController, NSTableViewDelegate, NSTa
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        // Keep the table view sized to the scroll view bounds so all rows are accessible
-        tableView.frame = scrollView.bounds
+        // The visible width excludes a permanent scroll bar; the rows must not run under it.
+        scrollView.tile()
+        tableView.setFrameSize(NSSize(width: scrollView.contentSize.width, height: tableView.frame.height))
+        tableView.sizeLastColumnToFit()
     }
 
     private func setupConstraints() {
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
+            scrollView.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
@@ -92,6 +94,10 @@ class SettingsSidebarViewController: NSViewController, NSTableViewDelegate, NSTa
     }
 
     // MARK: - NSTableViewDelegate
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        SidebarMetrics.makeRowView()
+    }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         let selectedRow = tableView.selectedRow

@@ -123,6 +123,38 @@ final class TerminalLiveShellTests: XCTestCase {
 
     // MARK: - Output
 
+    // MARK: - Rendering
+
+    func testCommand_IsShownOnceWithoutBlankLines() async throws {
+        type("printf 'no newline'")
+        try await pressReturn()
+        type("echo two")
+        try await pressReturn()
+        let lines = textView.string.components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 5, textView.string.debugDescription)
+        XCTAssertTrue(lines[0].hasSuffix("$ printf 'no newline'"))
+        XCTAssertEqual(lines[1], "no newline")
+        XCTAssertTrue(lines[2].hasSuffix("$ echo two"))
+        XCTAssertEqual(lines[3], "two")
+        XCTAssertTrue(lines[4].hasSuffix("$ "))
+    }
+
+    func testUnfinishedCommand_ContinuesOnTheNextLine() async throws {
+        type("echo 'one")
+        try await pressReturn()
+        type("two'")
+        try await pressReturn()
+        XCTAssertTrue(textView.string.contains("$ echo 'one\nquote> two'\none\ntwo\n"), textView.string.debugDescription)
+    }
+
+    func testChangingFolder_ReplacesThePromptAndKeepsTypedText() async throws {
+        let folder = directory.appendingPathComponent("inner")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        sut.changeDirectory(to: folder.path)
+        try await wait("prompt in the inner folder") { self.sut.isAtPrompt && self.textView.string.hasSuffix("inner$ ") }
+        XCTAssertFalse(textView.string.contains("\n"), textView.string.debugDescription)
+    }
+
     func testLargeOutput_ShowsEveryLine() async throws {
         type("seq 1 50000")
         try await pressReturn(timeout: 60)

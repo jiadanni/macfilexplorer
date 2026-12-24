@@ -23,12 +23,6 @@ class FavoritesViewController: NSViewController {
         settings.removeDelegate(self)
     }
 
-    var contentHeight: CGFloat {
-        let rowHeight = SidebarMetrics.rowHeight
-        let rowCount = CGFloat(favoriteItems.count)
-        return rowCount * rowHeight
-    }
-
     override func loadView() {
         view = NSView()
         setupUI()
@@ -40,9 +34,9 @@ class FavoritesViewController: NSViewController {
     }
     
     private func setupUI() {
-        tableView = NSTableView()
+        tableView = SidebarTableView()
         tableView.headerView = nil
-        tableView.rowSizeStyle = .small
+        tableView.rowSizeStyle = .custom
         tableView.style = .plain
         tableView.backgroundColor = .clear
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
@@ -61,14 +55,7 @@ class FavoritesViewController: NSViewController {
         column.width = 180
         tableView.addTableColumn(column)
         
-        let scrollView = NSScrollView()
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.borderType = .noBorder
-        scrollView.drawsBackground = false
-        scrollView.documentView = tableView
-        
+        let scrollView = SidebarListView(list: tableView)
         view.addSubview(scrollView)
         
         NSLayoutConstraint.activate([

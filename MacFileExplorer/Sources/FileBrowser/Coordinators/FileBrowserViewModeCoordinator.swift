@@ -204,6 +204,7 @@ final class FileBrowserViewModeCoordinator {
         newScrollView.hasHorizontalScroller = true
         newScrollView.autohidesScrollers = true
         newScrollView.borderType = .noBorder
+        newScrollView.backgroundColor = AppDesignSystem.Chrome.contentBackground
         newScrollView.documentView = newCollectionView
 
         owner.collectionView = newCollectionView
@@ -226,7 +227,8 @@ final class FileBrowserViewModeCoordinator {
 
         let newBrowser = createBrowserControl()
         owner.browserView = newBrowser
-        owner.browserView?.delegate = owner.columnCoordinator
+        newBrowser.delegate = owner.columnCoordinator
+        newBrowser.rowHeight = 28 // only allowed once the delegate provides items
         debugLog("BrowserView setup completed with minColumnWidth: 180")
     }
 
@@ -246,7 +248,8 @@ final class FileBrowserViewModeCoordinator {
             newBrowser.target = owner
             newBrowser.menu = owner.createContextMenu()
         }
-        newBrowser.setCellClass(NSBrowserCell.self)
+        newBrowser.setCellClass(BrowserFileCell.self)
+        newBrowser.backgroundColor = AppDesignSystem.Chrome.contentBackground
         return newBrowser
     }
 }

@@ -5,13 +5,10 @@ class LocationsViewController: NSViewController {
     weak var delegate: SidebarDelegate?
     var driveItems: [SidebarItem] = []
     var tableView: NSTableView!
-    /// Called once, when the volumes have been read for the first time.
-    var onInitialLoad: (() -> Void)?
 
     private let settings: SettingsStoreProtocol
     private let loadVolumes: @Sendable () -> [MountedVolume]
     private var loadTask: Task<Void, Never>?
-    private var hasLoaded = false
     /// Row the open context menu belongs to. Kept by value because the list can reload meanwhile.
     private var menuItem: SidebarItem?
 
@@ -53,12 +50,6 @@ class LocationsViewController: NSViewController {
         settings.removeDelegate(self)
     }
     
-    var contentHeight: CGFloat {
-        let rowHeight = SidebarMetrics.rowHeight
-        let rowCount = CGFloat(driveItems.count)
-        return rowCount * rowHeight
-    }
-    
     @objc private func volumesDidChange(_ notification: Notification) {
         Task { @MainActor [weak self] in
             self?.loadDrives()
@@ -66,9 +57,9 @@ class LocationsViewController: NSViewController {
     }
     
     private func setupUI() {
-        tableView = NSTableView()
+        tableView = SidebarTableView()
         tableView.headerView = nil
-        tableView.rowSizeStyle = .small
+        tableView.rowSizeStyle = .custom
         tableView.style = .plain
         tableView.backgroundColor = .clear
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
@@ -86,14 +77,7 @@ class LocationsViewController: NSViewController {
         column.width = 180
         tableView.addTableColumn(column)
         
-        let scrollView = NSScrollView()
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.borderType = .noBorder
-        scrollView.drawsBackground = false
-        scrollView.documentView = tableView
-        
+        let scrollView = SidebarListView(list: tableView)
         view.addSubview(scrollView)
         
         NSLayoutConstraint.activate([
@@ -122,11 +106,6 @@ class LocationsViewController: NSViewController {
                         detail: volume.detail, isEjectable: volume.isEjectable)
         }
         tableView.reloadData()
-
-        if !hasLoaded {
-            hasLoaded = true
-            onInitialLoad?()
-        }
     }
 
     /// Mounted volumes by name, then Google Drive. Blocks, so call it off the main thread.
@@ -263,7 +242,9 @@ extension LocationsViewController: NSTableViewDataSource, NSTableViewDelegate {
             detailLabel.font = AppDesignSystem.Typography.captionMonospacedDigits
             detailLabel.textColor = .tertiaryLabelColor
             detailLabel.translatesAutoresizingMaskIntoConstraints = false
-            detailLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            detailLabel.lineBreakMode = .byTruncatingTail
+            // In a narrow sidebar the volume's name matters more than its free space.
+            detailLabel.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(200), for: .horizontal)
             accessory = detailLabel
         } else {
             accessory = nil

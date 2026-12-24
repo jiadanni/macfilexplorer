@@ -80,6 +80,25 @@ final class SidebarTests: XCTestCase {
         sidebar.view.layoutSubtreeIfNeeded()
     }
 
+    func testSidebar_ListsShowEveryRowAndDoNotScrollThemselves() {
+        let table = SidebarTableView()
+        table.addTableColumn(NSTableColumn(identifier: .init("only")))
+        table.rowHeight = SidebarMetrics.rowHeight
+        table.headerView = nil
+        let rows = RowCount(12)
+        table.dataSource = rows
+        let list = SidebarListView(list: table)
+        table.reloadData()
+        XCTAssertGreaterThanOrEqual(list.intrinsicContentSize.height, 12 * SidebarMetrics.rowHeight)
+        XCTAssertFalse(list.hasVerticalScroller)
+    }
+
+    private final class RowCount: NSObject, NSTableViewDataSource {
+        let count: Int
+        init(_ count: Int) { self.count = count }
+        func numberOfRows(in tableView: NSTableView) -> Int { count }
+    }
+
     // MARK: - Locations
 
     func testLocations_LoadOffMainThread_AndReloadWhenAVolumeIsMounted() async throws {

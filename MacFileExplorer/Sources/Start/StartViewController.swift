@@ -43,7 +43,7 @@ class StartViewController: NSViewController {
 
     override func loadView() {
         // Create a custom view that doesn't impose size constraints
-        let customView = NSView()
+        let customView = ChromeSurfaceView(fillColor: AppDesignSystem.Chrome.contentBackground)
         customView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         customView.setContentHuggingPriority(.defaultLow, for: .vertical)
         customView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -69,9 +69,6 @@ class StartViewController: NSViewController {
     // MARK: - Setup
 
     private func setupUI() {
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-
         // Ensure the view can resize freely
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -81,15 +78,15 @@ class StartViewController: NSViewController {
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.automaticallyAdjustsContentInsets = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         scrollView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.addSubview(scrollView)
 
         // Content stack inside a container view to avoid locking scroll/document sizing
-        let contentView = NSView()
-        contentView.wantsLayer = true
-        contentView.layer?.backgroundColor = NSColor.clear.cgColor
+        let contentView = FlippedView()
         contentView.translatesAutoresizingMaskIntoConstraints = false
 
         contentStackView = NSStackView()
@@ -101,6 +98,10 @@ class StartViewController: NSViewController {
         contentView.addSubview(contentStackView)
         scrollView.documentView = contentView
 
+        // Fill narrow windows; stop growing at a comfortable reading width in wide ones.
+        let fillWidth = contentStackView.widthAnchor.constraint(equalTo: contentView.widthAnchor, constant: -AppDesignSystem.Spacing.xl * 2)
+        fillWidth.priority = .defaultHigh
+
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -111,14 +112,14 @@ class StartViewController: NSViewController {
             contentView.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
             contentView.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
             contentView.trailingAnchor.constraint(equalTo: scrollView.contentView.trailingAnchor),
-            contentView.bottomAnchor.constraint(equalTo: scrollView.contentView.bottomAnchor),
             // Make the document container match the visible width (no horizontal scrolling)
             contentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
 
             // Stack inside the content container with padding
-            contentStackView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: AppDesignSystem.Spacing.lg),
-            contentStackView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: AppDesignSystem.Spacing.xxl),
-            contentStackView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -AppDesignSystem.Spacing.xxl),
+            contentStackView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: AppDesignSystem.Spacing.xl),
+            contentStackView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            contentStackView.widthAnchor.constraint(lessThanOrEqualToConstant: AppDesignSystem.Layout.maxContentWidth),
+            fillWidth,
             contentStackView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -AppDesignSystem.Spacing.xxl)
         ])
     }
