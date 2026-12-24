@@ -9,13 +9,12 @@ class SidebarViewController: NSViewController, SettingsStoreDelegate {
     private var locationsVC: LocationsViewController!
     private var folderOutlineVC: FolderOutlineViewController!
     
-    private let splitView = SidebarSplitView()
+    private let sectionStack = NSStackView()
     private var favoritesContainer: NSView!
     private var locationsContainer: NSView!
     private var folderContainer: NSView!
     /// Sections currently shown above Folders; nil until the first setup.
     private(set) var visibleSections: [SidebarSection]?
-    private var needsSectionLayout = false
 
     private let settings: SettingsStoreProtocol
 
@@ -34,48 +33,67 @@ class SidebarViewController: NSViewController, SettingsStoreDelegate {
     }
 
     override func loadView() {
-        view = ChromeSurfaceView(fillColor: AppDesignSystem.Chrome.barBackground)
+        view = SidebarMaterialView()
         view.frame = NSRect(x: 0, y: 0, width: 200, height: 600)
         setupUI()
     }
     
     private func setupUI() {
-        // Sections stay resizable, dividers are invisible
-        splitView.isVertical = false
-        splitView.dividerStyle = .thin
-        splitView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(splitView)
+        // One scroll view for all sections, so nothing is cut off and no gaps appear.
+        sectionStack.orientation = .vertical
+        sectionStack.alignment = .leading
+        sectionStack.spacing = SidebarMetrics.sectionSpacing
+        sectionStack.translatesAutoresizingMaskIntoConstraints = false
+        let content = FlippedView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(sectionStack)
+
+        let scrollView = NSScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.documentView = content
+        view.addSubview(scrollView)
 
         NSLayoutConstraint.activate([
-            splitView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            splitView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            splitView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            splitView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            content.topAnchor.constraint(equalTo: scrollView.contentView.topAnchor),
+            content.leadingAnchor.constraint(equalTo: scrollView.contentView.leadingAnchor),
+            content.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor),
+
+            sectionStack.topAnchor.constraint(equalTo: content.topAnchor),
+            sectionStack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            sectionStack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            sectionStack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -SidebarMetrics.sectionSpacing)
         ])
 
         favoritesVC = FavoritesViewController(settings: settings)
         favoritesVC.delegate = self
-        favoritesContainer = makeSection(title: L10n.text("Favorites"), content: favoritesVC, minimumHeight: 100)
+        favoritesContainer = makeSection(title: L10n.text("Favorites"), content: favoritesVC)
 
         locationsVC = LocationsViewController(settings: settings)
         locationsVC.delegate = self
-        // Volumes are read in the background, so their number is unknown at the first layout.
-        locationsVC.onInitialLoad = { [weak self] in self?.resizeSectionsToContent() }
-        locationsContainer = makeSection(title: L10n.text("Locations"), content: locationsVC, minimumHeight: 100)
+        locationsContainer = makeSection(title: L10n.text("Locations"), content: locationsVC)
 
         folderOutlineVC = FolderOutlineViewController(settings: settings)
         folderOutlineVC.delegate = self
-        folderContainer = makeSection(title: L10n.text("Folders"), content: folderOutlineVC, minimumHeight: 150)
+        folderContainer = makeSection(title: L10n.text("Folders"), content: folderOutlineVC)
 
         applySectionSettings()
         settings.addDelegate(self)
     }
 
     /// A header above the content of a child view controller.
-    private func makeSection(title: String, content: NSViewController, minimumHeight: CGFloat) -> NSView {
+    private func makeSection(title: String, content: NSViewController) -> NSView {
         addChild(content)
         content.view.translatesAutoresizingMaskIntoConstraints = false
-        content.view.heightAnchor.constraint(greaterThanOrEqualToConstant: minimumHeight).isActive = true
 
         let stack = NSStackView(views: [createSectionHeader(title: title), content.view])
         stack.orientation = .vertical
@@ -106,18 +124,11 @@ class SidebarViewController: NSViewController, SettingsStoreDelegate {
         guard sections != visibleSections else { return }
         visibleSections = sections
 
-        for subview in splitView.arrangedSubviews {
-            splitView.removeArrangedSubview(subview)
-            subview.removeFromSuperview()
+        sectionStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for container in sections.map(container(for:)) + [folderContainer!] {
+            sectionStack.addArrangedSubview(container)
+            container.widthAnchor.constraint(equalTo: sectionStack.widthAnchor).isActive = true
         }
-        sections.forEach { splitView.addArrangedSubview(container(for: $0)) }
-        splitView.addArrangedSubview(folderContainer)
-        // Folders takes up the slack when the window is resized.
-        for index in splitView.arrangedSubviews.indices {
-            let isFolders = index == sections.count
-            splitView.setHoldingPriority(isFolders ? .defaultLow : .defaultLow + 1, forSubviewAt: index)
-        }
-        resizeSectionsToContent()
     }
 
     private func container(for section: SidebarSection) -> NSView {
@@ -127,44 +138,13 @@ class SidebarViewController: NSViewController, SettingsStoreDelegate {
         }
     }
 
-    private func contentHeight(of section: SidebarSection) -> CGFloat {
-        switch section {
-        case .favorites: return favoritesVC.contentHeight
-        case .locations: return locationsVC.contentHeight
-        }
-    }
-
-    private func resizeSectionsToContent() {
-        needsSectionLayout = true
-        view.needsLayout = true
-    }
-
-    override func viewDidLayout() {
-        super.viewDidLayout()
-
-        // Only when the sections changed, to avoid fighting user resizing
-        guard needsSectionLayout, splitView.bounds.height > 0 else { return }
-        needsSectionLayout = false
-
-        // Each section gets the height of its content, but at most a third of the sidebar.
-        let minimumHeight: CGFloat = 100
-        let maximumHeight = splitView.bounds.height / 3
-        var position: CGFloat = 0
-        for (index, section) in (visibleSections ?? []).enumerated() {
-            let idealHeight = contentHeight(of: section) + SidebarMetrics.headerHeight + 10
-            position += max(minimumHeight, min(maximumHeight, idealHeight))
-            splitView.setPosition(position, ofDividerAt: index)
-            position += splitView.dividerThickness
-        }
-    }
-
     private func createSectionHeader(title: String) -> NSView {
         let headerView = NSView()
         headerView.translatesAutoresizingMaskIntoConstraints = false
 
         let label = NSTextField(labelWithString: title)
         label.font = AppDesignSystem.Typography.sidebarHeader
-        label.textColor = .tertiaryLabelColor
+        label.textColor = .secondaryLabelColor
         label.translatesAutoresizingMaskIntoConstraints = false
         label.setAccessibilityRole(.staticText)
         headerView.addSubview(label)
@@ -199,11 +179,4 @@ extension SidebarViewController: SidebarDelegate {
     func sidebarDidSelectLocation(_ url: URL) {
         delegate?.sidebarDidSelectLocation(url)
     }
-}
-
-/// Split view whose dividers stay draggable but aren't drawn, so the sidebar
-/// sections read as one continuous list (per the design).
-private final class SidebarSplitView: NSSplitView {
-    override var dividerThickness: CGFloat { 6 }
-    override func drawDivider(in rect: NSRect) {}
 }

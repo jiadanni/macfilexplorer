@@ -36,6 +36,34 @@ class ToolbarViewControllerTests: XCTestCase {
         XCTAssertTrue(true, "updatePath should complete without errors")
     }
     
+    /// Path texts on show, left to right.
+    private func shownPath(width: CGFloat) throws -> [String] {
+        toolbarViewController.view.setFrameSize(NSSize(width: width, height: 48))
+        for _ in 0..<3 {
+            toolbarViewController.view.needsLayout = true
+            toolbarViewController.view.layoutSubtreeIfNeeded()
+        }
+        func find(_ view: NSView) -> NSStackView? {
+            if let stack = view as? NSStackView, stack.accessibilityLabel() == "Path" { return stack }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        return try XCTUnwrap(find(toolbarViewController.view)).arrangedSubviews.filter { !$0.isHidden }
+            .compactMap { ($0 as? NSButton)?.title ?? ($0 as? NSTextField)?.stringValue }
+    }
+
+    func testPath_DropsLeadingFoldersInsteadOfSqueezingThem() throws {
+        let url = URL(fileURLWithPath: "/Users/somebody/Projects with a long name/Another long name/Reports")
+        toolbarViewController.updatePath(url, canGoBack: false, canGoForward: false)
+
+        let wide = try shownPath(width: 1800)
+        XCTAssertEqual(wide, ["… ›", "somebody", "›", "Projects with a long name", "›", "Another long name", "›", "Reports"])
+        let narrow = try shownPath(width: 560)
+        XCTAssertEqual(narrow.first, "… ›")
+        XCTAssertEqual(narrow.last, "Reports")
+        XCTAssertLessThan(narrow.count, wide.count)
+        XCTAssertEqual(try shownPath(width: 1800), wide, "Folders come back when there is room")
+    }
+
     func testViewModeDisplay() {
         // Test updating view mode display for each mode
         for mode in ViewMode.allCases {

@@ -22,9 +22,9 @@ class SettingsSidebarCellView: NSTableCellView {
         self.textField = strongTextField // Assign to the weak property of NSTableCellView
 
         NSLayoutConstraint.activate([
-            strongTextField!.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            strongTextField!.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SidebarMetrics.iconLeading),
             strongTextField!.centerYAnchor.constraint(equalTo: centerYAnchor),
-            strongTextField!.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10)
+            strongTextField!.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SidebarMetrics.iconLeading)
         ])
     }
 }

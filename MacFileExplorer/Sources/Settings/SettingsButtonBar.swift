@@ -2,7 +2,7 @@ import Cocoa
 
 /// The bar under Preferences, shared by the window and the settings tab.
 /// Apply is enabled exactly while `pending` holds staged changes.
-final class SettingsButtonBar: NSView {
+final class SettingsButtonBar: ChromeSurfaceView {
     struct Actions {
         var reset: () -> Void
         /// `nil` hides the button.
@@ -22,8 +22,7 @@ final class SettingsButtonBar: NSView {
         self.actions = actions
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        fillColor = AppDesignSystem.Chrome.contentBackground
         setupButtons()
         updateApplyButton()
         NotificationCenter.default.addObserver(self, selector: #selector(updateApplyButton), name: .pendingSettingsDidChange, object: pending)
@@ -35,9 +34,7 @@ final class SettingsButtonBar: NSView {
     }
 
     private func setupButtons() {
-        let separator = NSBox()
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        separator.boxType = .separator
+        let separator = HairlineView()
         addSubview(separator)
 
         let resetButton = makeButton("Reset to Defaults", minWidth: 120, action: #selector(resetClicked))
@@ -45,12 +42,11 @@ final class SettingsButtonBar: NSView {
         let okButton = makeButton("OK", keyEquivalent: "\r", action: #selector(confirmClicked))
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 60),
+            heightAnchor.constraint(equalToConstant: 52),
 
             separator.topAnchor.constraint(equalTo: topAnchor),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 1),
 
             resetButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             okButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),

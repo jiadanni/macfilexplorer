@@ -50,10 +50,10 @@ class FolderOutlineViewController: NSViewController {
         insetOutline.leadingContentInset = SidebarMetrics.rowInset
         outlineView = insetOutline
         outlineView.headerView = nil
-        outlineView.rowSizeStyle = .small
+        outlineView.rowSizeStyle = .custom
         outlineView.style = .plain
         outlineView.backgroundColor = .clear
-        outlineView.rowHeight = SidebarMetrics.folderRowHeight
+        outlineView.rowHeight = SidebarMetrics.rowHeight
         outlineView.indentationPerLevel = 14
         outlineView.intercellSpacing = NSSize(width: 0, height: 0)
         outlineView.delegate = self
@@ -72,14 +72,7 @@ class FolderOutlineViewController: NSViewController {
         outlineView.addTableColumn(column)
         outlineView.outlineTableColumn = column
         
-        let scrollView = NSScrollView()
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = true
-        scrollView.borderType = .noBorder
-        scrollView.drawsBackground = false
-        scrollView.documentView = outlineView
-        
+        let scrollView = SidebarListView(list: outlineView)
         view.addSubview(scrollView)
         
         NSLayoutConstraint.activate([

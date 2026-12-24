@@ -27,6 +27,8 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
 
     private var browserSetupState: BrowserSetupState = .idle
     private var hasUserResizedNameColumn = false
+    /// Width that shows every name in the folder without clipping.
+    private var nameColumnContentWidth: CGFloat = 0
     private var lastNavigatedDirectory: URL?
 
     private func transitionBrowserState(from: BrowserSetupState, to: BrowserSetupState) -> Bool {
@@ -301,9 +303,6 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
         statusBarCoordinator.statusBarViewController = statusBarViewController
         statusBarCoordinator.updateZoomControlVisibility()
         
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        
         // Setup column visibility and context menu
         var columnVisibility = settings.columnVisibility
         if columnVisibility.isEmpty {
@@ -358,6 +357,7 @@ class FileBrowserViewController: NSViewController, NSMenuDelegate, NSGestureReco
             let shouldShow = visibility[id] ?? true
             column.isHidden = !shouldShow
         }
+        fillWidthWithNameColumn()
     }
 
     func createContextMenu() -> NSMenu {
@@ -568,16 +568,15 @@ extension FileBrowserViewController {
     func autoSizeNameColumn() {
         guard !hasUserResizedNameColumn,
               currentViewMode == .list,
-              let nameColumn = outlineView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(AppConfig.ColumnID.name))
+              outlineView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(AppConfig.ColumnID.name)) != nil
         else { return }
 
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let attributes: [NSAttributedString.Key: Any] = [.font: font]
         let iconWidth: CGFloat = 16   // NSImageView width from createCell
         let iconGap: CGFloat   = 6    // gap between icon and textField
-        let cellPadding: CGFloat = 4  // leading padding
+        let cellPadding: CGFloat = 8  // leading and trailing padding, including the row inset
         let disclosureWidth: CGFloat = 16 // disclosure triangle per level
-        let minAllowedWidth: CGFloat = nameColumn.minWidth
 
         var maxWidth: CGFloat = 0
         let rowCount = outlineView.numberOfRows
@@ -592,9 +591,19 @@ extension FileBrowserViewController {
             if totalWidth > maxWidth { maxWidth = totalWidth }
         }
 
-        if maxWidth > minAllowedWidth {
-            nameColumn.width = maxWidth
-        }
+        nameColumnContentWidth = maxWidth
+        fillWidthWithNameColumn()
+    }
+
+    /// Gives the Name column whatever width the other columns leave free, so the list always
+    /// spans the pane. Stops once the user has chosen a width.
+    func fillWidthWithNameColumn() {
+        guard !hasUserResizedNameColumn, let outlineView, let clipView = outlineView.enclosingScrollView?.contentView,
+              let nameColumn = outlineView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(AppConfig.ColumnID.name))
+        else { return }
+        let others = outlineView.tableColumns.filter { !$0.isHidden && $0 !== nameColumn }.reduce(CGFloat(0)) { $0 + $1.width }
+        let width = max(nameColumn.minWidth, nameColumnContentWidth, clipView.bounds.width - others - 12)
+        if nameColumn.width != width { nameColumn.width = width }
     }
 }
 
@@ -667,7 +676,7 @@ extension FileBrowserViewController: FileBrowserDataSourceDelegate {
         } else {
             outlineView.deselectAll(nil)
         }
-        scroll(scrollView, to: keepingScrollPosition ? outlineOrigin : .zero)
+        scroll(scrollView, to: keepingScrollPosition ? outlineOrigin : nil)
 
         switch currentViewMode {
         case .list:
@@ -678,7 +687,7 @@ extension FileBrowserViewController: FileBrowserDataSourceDelegate {
             let paths = items.enumerated().filter { urls.contains($0.element.url) }.map { IndexPath(item: $0.offset, section: 0) }
             restoredCount = paths.count
             collectionView?.selectionIndexPaths = Set(paths)
-            scroll(collectionViewScrollView, to: keepingScrollPosition ? origin : .zero)
+            scroll(collectionViewScrollView, to: keepingScrollPosition ? origin : nil)
         case .columns:
             browserView?.loadColumnZero()
         }
@@ -690,9 +699,12 @@ extension FileBrowserViewController: FileBrowserDataSourceDelegate {
         }
     }
 
-    private func scroll(_ scrollView: NSScrollView?, to origin: NSPoint) {
+    /// Scrolls to `origin`, or to the top if it is nil. The top lies above zero in a list,
+    /// because the column header floats over the rows.
+    private func scroll(_ scrollView: NSScrollView?, to origin: NSPoint?) {
         guard let scrollView else { return }
-        scrollView.contentView.scroll(to: origin)
+        let top = NSPoint(x: 0, y: -scrollView.contentView.contentInsets.top)
+        scrollView.contentView.scroll(to: origin ?? top)
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 

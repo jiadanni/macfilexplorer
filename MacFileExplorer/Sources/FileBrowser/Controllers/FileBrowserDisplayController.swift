@@ -19,8 +19,8 @@ final class FileBrowserDisplayController {
             layout.minimumInteritemSpacing = 10 * zoom
             layout.scrollDirection = .horizontal
         } else {
-            layout.itemSize = NSSize(width: 110 * zoom, height: 130 * zoom)
-            layout.sectionInset = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+            layout.itemSize = NSSize(width: 112 * zoom, height: 104 * zoom)
+            layout.sectionInset = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
             layout.minimumLineSpacing = 10 * zoom
             layout.minimumInteritemSpacing = 10 * zoom
             layout.scrollDirection = .vertical

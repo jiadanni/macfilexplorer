@@ -83,6 +83,7 @@ class FileIconItem: NSCollectionViewItem, SelectableItemViewDelegate {
         let containerView = SelectableItemView(frame: NSRect(x: 0, y: 0, width: 100, height: 120))
         containerView.wantsLayer = true
         containerView.layer?.masksToBounds = true // Clip subviews to bounds
+        containerView.layer?.cornerRadius = 8
         containerView.itemDelegate = self
         self.view = containerView
     }
@@ -118,7 +119,7 @@ class FileIconItem: NSCollectionViewItem, SelectableItemViewDelegate {
         
         myImageView = NSImageView()
         myImageView?.translatesAutoresizingMaskIntoConstraints = false
-        myImageView?.imageScaling = .scaleProportionallyDown
+        myImageView?.imageScaling = .scaleProportionallyUpOrDown
         myImageView?.isEditable = false
         view.addSubview(myImageView!)
         self.imageView = myImageView // Assign to the NSCollectionViewItem's imageView property
@@ -224,9 +225,8 @@ class FileIconItem: NSCollectionViewItem, SelectableItemViewDelegate {
         } else {
             // Vertical layout for Icons view: checkbox in top-left corner, icon above label
             myTextField.alignment = .center
-            // Scale icon size with zoom level - base size should be 85pt for better visibility
-            let iconSize = max(32, CGFloat(85 * zoomLevel)) // At 100% = 85pt, at 200% = 170pt
-            let topPadding = max(2, CGFloat(5 * zoomLevel))
+            let iconSize = max(32, CGFloat(68 * zoomLevel))
+            let topPadding = max(2, CGFloat(6 * zoomLevel))
             let labelSpacing = max(2, CGFloat(4 * zoomLevel))
 
             // Ensure label remains visible by adjusting its minimum height

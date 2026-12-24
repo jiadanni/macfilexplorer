@@ -81,8 +81,18 @@ class TerminalViewController: NSViewController {
     private let suppressionTimeout: Duration = .seconds(2)
 
     // SGR state carries over from one chunk of output to the next.
-    private var sgrColor: NSColor = AppDesignSystem.Terminal.foreground
-    private var sgrBold = false
+    private var textStyle = TerminalTextStyle()
+
+    /// Where the current prompt was drawn, so that it can be replaced after a directory sync.
+    private var promptStartLocation = 0
+    /// Set once the command injected by the app has finished; the prompt after it is shown again.
+    private var injectedCommandFinished = false
+    /// Text typed while a directory sync redrew the prompt; put back behind the new one.
+    private var inputToRestore = ""
+    /// The shell's echo of the line just entered (which the view already shows), held back
+    /// until a marker proves that the command or a new prompt has started.
+    private var withheldEcho: String?
+    private var withheldEchoTimeout: Task<Void, Never>?
 
     /// True once an authenticated 133;B marker proves our zsh integration is loaded.
     private var hasShellIntegration = false
@@ -105,15 +115,18 @@ class TerminalViewController: NSViewController {
         super.init(coder: coder)
     }
 
+    /// Together with the text container's own padding this lines the text up with the header.
+    private static let textInset = NSSize(width: 11, height: 10)
+
     override func loadView() {
-        view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 200))
+        view = ChromeSurfaceView(fillColor: AppDesignSystem.Terminal.background)
+        view.frame = NSRect(x: 0, y: 0, width: 800, height: 200)
         setupUI()
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         currentDirectory = FileManager.default.homeDirectoryForCurrentUser.path
-        appendOutput(String(format: L10n.text("Terminal initializing in %@\n"), currentDirectory), color: AppDesignSystem.Terminal.dimForeground)
         startShellSession()
     }
 
@@ -132,23 +145,15 @@ class TerminalViewController: NSViewController {
     }
 
     private func setupUI() {
-        view.wantsLayer = true
-        view.layer?.backgroundColor = AppDesignSystem.Terminal.background.cgColor
-        // The terminal keeps a fixed dark theme; resolve semantic colors (scrollers,
-        // header buttons) against the dark appearance regardless of system setting.
-        view.appearance = NSAppearance(named: .darkAqua)
-
         // Header: "Terminal  zsh — ~/path" with a close button and a hairline below
         headerView = NSView()
         headerView.translatesAutoresizingMaskIntoConstraints = false
-        headerView.wantsLayer = true
-        headerView.layer?.backgroundColor = AppDesignSystem.Terminal.headerBackground.cgColor
         view.addSubview(headerView)
 
         titleLabel = NSTextField(labelWithString: L10n.text("Terminal"))
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.textColor = AppDesignSystem.Terminal.headerTitleColor
-        titleLabel.font = AppDesignSystem.Terminal.headerTitleFont
+        titleLabel.textColor = .secondaryLabelColor
+        titleLabel.font = AppDesignSystem.Typography.panelTitle
         titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         titleLabel.setAccessibilityLabel(L10n.text("Terminal"))
         titleLabel.setAccessibilityRole(.staticText)
@@ -156,8 +161,8 @@ class TerminalViewController: NSViewController {
 
         subtitleLabel = NSTextField(labelWithString: "")
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        subtitleLabel.textColor = AppDesignSystem.Terminal.headerSubtitleColor
-        subtitleLabel.font = AppDesignSystem.Terminal.headerSubtitleFont
+        subtitleLabel.textColor = .tertiaryLabelColor
+        subtitleLabel.font = AppDesignSystem.Typography.caption
         subtitleLabel.lineBreakMode = .byTruncatingHead
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerView.addSubview(subtitleLabel)
@@ -170,7 +175,7 @@ class TerminalViewController: NSViewController {
         closeButton = closeIcon
         headerView.addSubview(closeButton)
 
-        let headerDivider = HairlineView(color: AppDesignSystem.Terminal.headerDivider)
+        let headerDivider = HairlineView()
         headerView.addSubview(headerDivider)
 
         // Create scroll view for terminal output
@@ -179,8 +184,9 @@ class TerminalViewController: NSViewController {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
+        scrollView.drawsBackground = false
         scrollView.verticalScroller?.alphaValue = 0
-        scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 36, right: 0)
+        scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 8, right: 0)
         view.addSubview(scrollView)
 
         // Create text view for terminal output
@@ -191,8 +197,11 @@ class TerminalViewController: NSViewController {
         textView.isSelectable = true
         textView.backgroundColor = AppDesignSystem.Terminal.background
         textView.textColor = AppDesignSystem.Terminal.foreground
+        textView.insertionPointColor = AppDesignSystem.Terminal.foreground
         textView.font = AppDesignSystem.Typography.monospace()
-        textView.textContainerInset = NSSize(width: 12, height: 12)
+        textView.defaultParagraphStyle = TerminalTextStyle.baseAttributes[.paragraphStyle] as? NSParagraphStyle
+        textView.typingAttributes = TerminalTextStyle.baseAttributes
+        textView.textContainerInset = Self.textInset
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width, .height]
@@ -251,7 +260,6 @@ class TerminalViewController: NSViewController {
         
         // Get the user's shell (PTY-backed for interactive behavior)
         let shellPath = getShellPath()
-        appendOutput("Starting shell (\(shellPath))...\n", color: AppDesignSystem.Terminal.dimForeground)
 
         // Create PTY
         var primary: Int32 = -1
@@ -318,7 +326,6 @@ class TerminalViewController: NSViewController {
             close(secondaryFD)
             secondaryFD = -1
             startReadingPTY()
-            appendOutput("Shell session started (\(shellPath))\n", color: AppDesignSystem.Colors.success)
             lastSyncedDirectory = currentDirectory
             // PTY echo is already disabled via termios, just send sentinel
             beginSuppressingOutput()
@@ -469,9 +476,24 @@ class TerminalViewController: NSViewController {
             return
         }
 
+        if withheldEcho != nil, withholdEcho(piece) { return }
+
         // Drop any programmatic echoes until the sentinel is seen so the UI stays clean
-        
         if suppressOutputUntilSentinel {
+            var markers: [SemanticMarker] = []
+            _ = stripControlSequences(text, markers: &markers)
+            if !markers.isEmpty { hasShellIntegration = true }
+            if hasShellIntegration {
+                // The markers tell exactly when the injected command is done.
+                if case .commandEnd? = markers.last { injectedCommandFinished = true }
+                if injectedCommandFinished, markers.contains(.promptStart) {
+                    endSuppressingOutput()
+                    removeCurrentPrompt()
+                    applySemanticMarkers(markers)
+                }
+                return
+            }
+
             if let sentinelRange = text.range(of: sentinelEcho) {
                 endSuppressingOutput()
 
@@ -530,11 +552,7 @@ class TerminalViewController: NSViewController {
             }
         }
 
-        // Normalize carriage returns: 
-        // 1. CRLF -> LF
-        // 2. standalone CR -> LF (avoids staircase "jumping" in log-style view)
-        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
-                            .replacingOccurrences(of: "\r", with: "\n")
+        let normalized = resolveCarriageReturns(in: text.replacingOccurrences(of: "\r\n", with: "\n"))
         
         var markers: [SemanticMarker] = []
         let cleaned = stripControlSequences(normalized, markers: &markers)
@@ -561,7 +579,105 @@ class TerminalViewController: NSViewController {
         if !promptLocationIsPinned {
             promptLocation = (textView.string as NSString).length
         }
-        textView.setSelectedRange(NSRange(location: promptLocation, length: 0))
+        textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
+    }
+
+    /// A carriage return moves back to the start of the line. The view only appends, so:
+    /// at the start of a line it does nothing; while a command runs, the text after it replaces
+    /// the line (progress bars); otherwise it ends the line, so nothing already shown is lost.
+    private func resolveCarriageReturns(in text: String) -> String {
+        guard text.contains("\r") else { return text }
+        var lines: [String] = []
+        for (index, line) in text.components(separatedBy: "\n").enumerated() {
+            let segments = line.components(separatedBy: "\r")
+            let isVisible = segments.map { !Self.removingEscapes($0).isEmpty }
+            var continuesShownLine = index == 0 && !isAtLineStart
+            guard isCommandRunning else {
+                var result = ""
+                for (segment, visible) in zip(segments, isVisible) {
+                    if visible, continuesShownLine, segment != segments[0] || !result.isEmpty { result += "\n" }
+                    result += segment
+                    if visible { continuesShownLine = true }
+                }
+                lines.append(result)
+                continue
+            }
+            guard let last = isVisible.lastIndex(of: true) else {
+                lines.append(segments.joined())
+                continue
+            }
+            if last > 0, continuesShownLine { removeText(from: currentLineStart) }
+            // Keep the colours that overwritten parts have selected.
+            lines.append(segments.enumerated().map { $0.offset == last ? $0.element : Self.escapes(in: $0.element) }.joined())
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    nonisolated private static let escapePattern = "\u{1B}(\\[[0-?]*[ -/]*[@-~]|\\][^\u{07}\u{1B}]*(\u{07}|\u{1B}\\\\))"
+
+    nonisolated private static func removingEscapes(_ text: String) -> String {
+        text.replacingOccurrences(of: escapePattern, with: "", options: .regularExpression)
+    }
+
+    nonisolated private static func escapes(in text: String) -> String {
+        guard let expression = try? NSRegularExpression(pattern: escapePattern) else { return "" }
+        let source = text as NSString
+        return expression.matches(in: text, range: NSRange(location: 0, length: source.length)).map { source.substring(with: $0.range) }.joined()
+    }
+
+    private var currentLineStart: Int {
+        let text = textView.string as NSString
+        let newline = text.range(of: "\n", options: .backwards)
+        return newline.location == NSNotFound ? 0 : newline.location + 1
+    }
+
+    private var isAtLineStart: Bool {
+        currentLineStart == (textView.string as NSString).length
+    }
+
+    private func removeText(from location: Int) {
+        guard let storage = textView.textStorage, location < storage.length else { return }
+        storage.deleteCharacters(in: NSRange(location: location, length: storage.length - location))
+    }
+
+    /// Takes the old prompt away after a directory sync, so the new one replaces it.
+    private func removeCurrentPrompt() {
+        let text = textView.string as NSString
+        guard isAtPrompt, promptStartLocation <= promptLocation, promptLocation <= text.length else { return }
+        inputToRestore = text.substring(from: promptLocation)
+        removeText(from: promptStartLocation)
+    }
+
+    // MARK: - Echo of the entered line
+
+    /// Ends the line the user entered and hides the shell's own copy of it.
+    private func beginWithholdingEcho() {
+        appendOutput("\n")
+        promptLocation = (textView.string as NSString).length
+        promptLocationIsPinned = false
+        withheldEcho = ""
+        withheldEchoTimeout?.cancel()
+        withheldEchoTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self, let text = self.withheldEcho else { return }
+            // No marker: the shell is asking something first, so show what it wrote.
+            self.withheldEcho = nil
+            self.processOutput(text)
+        }
+    }
+
+    /// Returns true if `piece` was swallowed. Pieces end right after each marker.
+    private func withholdEcho(_ piece: String) -> Bool {
+        var markers: [SemanticMarker] = []
+        _ = stripControlSequences(piece, markers: &markers)
+        guard markers.isEmpty else {
+            withheldEcho = nil
+            withheldEchoTimeout?.cancel()
+            applySemanticMarkers(markers)
+            return true
+        }
+        withheldEcho? += piece
+        return true
     }
 
     /// React to OSC 133 markers extracted from a chunk of shell output. Markers
@@ -574,6 +690,7 @@ class TerminalViewController: NSViewController {
             case .promptStart:
                 // A new prompt is being drawn; the previous pin is stale.
                 promptLocationIsPinned = false
+                promptStartLocation = (textView.string as NSString).length
             case .promptEnd:
                 // The prompt string has finished printing — everything the user
                 // types starts exactly here, and the shell is now idle.
@@ -582,6 +699,10 @@ class TerminalViewController: NSViewController {
                 isCommandRunning = false
                 isAtPrompt = true
                 hasShellIntegration = true
+                if !inputToRestore.isEmpty {
+                    textView.textStorage?.append(Self.plainText(inputToRestore, color: AppDesignSystem.Terminal.foreground))
+                    inputToRestore = ""
+                }
                 flushPendingDirectorySync()
             case .commandStart:
                 isCommandRunning = true
@@ -609,131 +730,33 @@ class TerminalViewController: NSViewController {
 
     private func parseANSI(_ text: String) -> NSAttributedString {
         let result = NSMutableAttributedString()
-        var currentColor = sgrColor
-        var currentBold = sgrBold
-        defer {
-            sgrColor = currentColor
-            sgrBold = currentBold
-        }
-
         var i = text.startIndex
         while i < text.endIndex {
-            if text[i] == "\u{1B}" {
-                // Check if this is an ANSI escape sequence
-                let nextIdx = text.index(after: i)
-                guard nextIdx < text.endIndex && text[nextIdx] == "[" else {
-                    // Not a valid escape sequence, treat as regular character
-                    let attrs = NSAttributedString(
-                        string: String(text[i]),
-                        attributes: [
-                            .foregroundColor: currentColor,
-                            .font: AppDesignSystem.Typography.monospace(weight: currentBold ? .bold : .regular)
-                        ]
-                    )
-                    result.append(attrs)
-                    i = nextIdx
-                    continue
-                }
-
-                // Found ANSI escape sequence
-                var j = text.index(nextIdx, offsetBy: 1)
-                var code = ""
-                var finalChar: Character = "\0"
-
-                while j < text.endIndex {
-                    let char = text[j]
-                    let scalar = char.unicodeScalars.first?.value ?? 0
-
-                    // The final byte of a CSI sequence is in the range 0x40 to 0x7E (@ through ~)
-                    if scalar >= 0x40 && scalar <= 0x7E {
-                        finalChar = char
-                        break
-                    }
-
-                    code.append(char)
-                    j = text.index(after: j)
-                }
-
-                // Parse color code if the final character is 'm' (an empty list means reset)
-                if finalChar == "m" {
-                    let codes = code.isEmpty
-                        ? [0]
-                        : code.split(separator: ";", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
-                    var index = 0
-                    while index < codes.count {
-                        let c = codes[index]
-                        switch c {
-                        case 0:  // Reset
-                            currentColor = AppDesignSystem.Terminal.foreground
-                            currentBold = false
-                        case 1:  // Bold
-                            currentBold = true
-                        case 22: currentBold = false
-                        case 30: currentColor = AppDesignSystem.TerminalANSI.black
-                        case 31: currentColor = AppDesignSystem.TerminalANSI.red
-                        case 32: currentColor = AppDesignSystem.TerminalANSI.green
-                        case 33: currentColor = AppDesignSystem.TerminalANSI.yellow
-                        case 34: currentColor = AppDesignSystem.TerminalANSI.blue
-                        case 35: currentColor = AppDesignSystem.TerminalANSI.magenta
-                        case 36: currentColor = AppDesignSystem.TerminalANSI.cyan
-                        case 37: currentColor = AppDesignSystem.TerminalANSI.white
-                        case 39: currentColor = AppDesignSystem.Terminal.foreground
-                        case 90: currentColor = AppDesignSystem.TerminalANSI.brightBlack
-                        case 91: currentColor = AppDesignSystem.TerminalANSI.brightRed
-                        case 92: currentColor = AppDesignSystem.TerminalANSI.brightGreen
-                        case 93: currentColor = AppDesignSystem.TerminalANSI.brightYellow
-                        case 94: currentColor = AppDesignSystem.TerminalANSI.brightBlue
-                        case 95: currentColor = AppDesignSystem.TerminalANSI.brightMagenta
-                        case 96: currentColor = AppDesignSystem.TerminalANSI.brightCyan
-                        case 97: currentColor = AppDesignSystem.TerminalANSI.brightWhite
-                        case 38, 48:
-                            // Extended colour: 38;5;<n> / 38;2;<r>;<g>;<b> (48 = background, which
-                            // this view does not draw). Consume the parameters so they are not
-                            // misread as standalone SGR codes (e.g. the 31 in 38;5;31).
-                            if index + 1 < codes.count, codes[index + 1] == 5 {
-                                if c == 38, index + 2 < codes.count {
-                                    currentColor = Self.xterm256Color(codes[index + 2])
-                                }
-                                index += 2
-                            } else if index + 1 < codes.count, codes[index + 1] == 2 {
-                                if c == 38, index + 4 < codes.count {
-                                    currentColor = NSColor(
-                                        srgbRed: CGFloat(min(max(codes[index + 2], 0), 255)) / 255,
-                                        green: CGFloat(min(max(codes[index + 3], 0), 255)) / 255,
-                                        blue: CGFloat(min(max(codes[index + 4], 0), 255)) / 255,
-                                        alpha: 1)
-                                }
-                                index += 4
-                            }
-                        default: break
-                        }
-                        index += 1
-                    }
-                }
-
-                // Move past the 'm' character if we found it
-                i = j < text.endIndex ? text.index(after: j) : text.endIndex
-            } else {
-                // Regular character
+            guard text[i] == "\u{1B}" else {
                 let end = text[i...].firstIndex(of: "\u{1B}") ?? text.endIndex
-                let normalText = String(text[i..<end])
+                result.append(NSAttributedString(string: String(text[i..<end]), attributes: textStyle.attributes))
                 i = end
-
-                if !normalText.isEmpty {
-                    let font = AppDesignSystem.Typography.monospace(weight: currentBold ? .bold : .regular)
-
-                    let attrs = NSAttributedString(
-                        string: normalText,
-                        attributes: [
-                            .foregroundColor: currentColor,
-                            .font: font
-                        ]
-                    )
-                    result.append(attrs)
-                }
+                continue
             }
-        }
 
+            let next = text.index(after: i)
+            guard next < text.endIndex, text[next] == "[" else {
+                // Not a sequence this view understands; keep the character.
+                result.append(NSAttributedString(string: String(text[i]), attributes: textStyle.attributes))
+                i = next
+                continue
+            }
+
+            // The final byte of a CSI sequence is in the range 0x40 to 0x7E (@ through ~).
+            let parameters = text.index(after: next)
+            let final = text[parameters...].firstIndex { (0x40...0x7E).contains($0.unicodeScalars.first?.value ?? 0) }
+            guard let final else { break }
+            if text[final] == "m" {
+                // Missing numbers count as 0, so an empty list means reset.
+                textStyle.apply(text[parameters..<final].split(separator: ";", omittingEmptySubsequences: false).map { Int($0) ?? 0 })
+            }
+            i = text.index(after: final)
+        }
         return result
     }
 
@@ -868,32 +891,13 @@ class TerminalViewController: NSViewController {
         return (String(text[..<start]), pending)
     }
 
-    private static func xterm256Color(_ n: Int) -> NSColor {
-        let ansi = AppDesignSystem.TerminalANSI.self
-        let base: [NSColor] = [ansi.black, ansi.red, ansi.green, ansi.yellow, ansi.blue, ansi.magenta, ansi.cyan, ansi.white,
-                               ansi.brightBlack, ansi.brightRed, ansi.brightGreen, ansi.brightYellow,
-                               ansi.brightBlue, ansi.brightMagenta, ansi.brightCyan, ansi.brightWhite]
-        switch n {
-        case 0..<16:
-            return base[n]
-        case 16..<232:
-            let v = n - 16
-            func component(_ c: Int) -> CGFloat { c == 0 ? 0 : CGFloat(55 + 40 * c) / 255 }
-            return NSColor(srgbRed: component(v / 36), green: component((v / 6) % 6), blue: component(v % 6), alpha: 1)
-        case 232..<256:
-            let gray = CGFloat(8 + 10 * (n - 232)) / 255
-            return NSColor(srgbRed: gray, green: gray, blue: gray, alpha: 1)
-        default:
-            return AppDesignSystem.Terminal.foreground
-        }
-    }
-
     private func trimScrollbackIfNeeded() {
         guard let storage = textView.textStorage, storage.length > Self.maxScrollbackUTF16 else { return }
         // Drop an extra quarter so trimming is not repeated on every chunk.
         let excess = storage.length - Self.maxScrollbackUTF16 + Self.maxScrollbackUTF16 / 4
         storage.deleteCharacters(in: NSRange(location: 0, length: excess))
         promptLocation = max(0, promptLocation - excess)
+        promptStartLocation = max(0, promptStartLocation - excess)
     }
 
     private func writeToShell(_ text: String) {
@@ -949,6 +953,7 @@ class TerminalViewController: NSViewController {
     private func terminateShellSession() {
         suppressionTimeoutTask?.cancel()
         suppressionTimeoutTask = nil
+        withheldEchoTimeout?.cancel()
         if let task = shellTask, task.isRunning {
             // Closing a terminal hangs up the shell (interactive shells ignore SIGTERM);
             // zsh forwards SIGHUP to its jobs.
@@ -1057,6 +1062,7 @@ class TerminalViewController: NSViewController {
 [[ -n "$MFE_NONCE" ]] || return 0
 typeset +x MFE_NONCE        # keep the marker secret from child processes
 setopt HIST_IGNORE_SPACE    # commands injected by the app start with a space
+unsetopt PROMPT_SP          # the app starts prompts on a new line itself
 autoload -Uz add-zsh-hook
 
 function mfe_precmd() {
@@ -1069,6 +1075,10 @@ function mfe_precmd() {
     # End every prompt with a zero-width 133;B marker: where typed input begins.
     if [[ "$PROMPT" != *'133;B;'* ]]; then
         PROMPT="${PROMPT}%{"$'\033]133;B;'"${MFE_NONCE}"$'\007'"%}"
+    fi
+    # The same for the prompt that asks for the rest of an unfinished command.
+    if [[ "$PROMPT2" != *'133;B;'* ]]; then
+        PROMPT2="%{"$'\033]133;A;'"${MFE_NONCE}"$'\007'"%}${PROMPT2}%{"$'\033]133;B;'"${MFE_NONCE}"$'\007'"%}"
     fi
 }
 function mfe_preexec() {
@@ -1209,6 +1219,7 @@ unset mfe_keymap
     /// arm a timeout so a missing sentinel can never leave the panel dark forever.
     private func beginSuppressingOutput() {
         suppressOutputUntilSentinel = true
+        injectedCommandFinished = false
         suppressionTimeoutTask?.cancel()
         let timeout = suppressionTimeout
         suppressionTimeoutTask = Task { [weak self] in
@@ -1245,17 +1256,13 @@ unset mfe_keymap
     // MARK: - Private Methods
 
     private func appendOutput(_ text: String, color: NSColor = AppDesignSystem.Terminal.foreground) {
-        let attributedString = NSAttributedString(
-            string: text,
-            attributes: [
-                .foregroundColor: color,
-                .font: AppDesignSystem.Typography.monospace()
-            ]
-        )
-
-        textView.textStorage?.append(attributedString)
+        textView.textStorage?.append(Self.plainText(text, color: color))
         textView.scrollToEndOfDocument(nil)
         updateScrollVisibility()
+    }
+
+    private static func plainText(_ text: String, color: NSColor) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: TerminalTextStyle.baseAttributes.merging([.foregroundColor: color]) { $1 })
     }
 
     @objc func closeButtonClicked(_ sender: Any) {
@@ -1276,20 +1283,12 @@ unset mfe_keymap
         guard primaryFD >= 0 else { return }
         
         // Calculate rows and columns based on view size and font
-        let font = AppDesignSystem.Typography.monospace()
-        let attributes: [NSAttributedString.Key: Any] = [.font: font]
-        let charSize = ("A" as NSString).size(withAttributes: attributes)
-        
-        let horizontalInset: CGFloat = 10
-        let verticalInset: CGFloat = 10
-        let lineFragmentPadding: CGFloat = 5 // Default for NSTextContainer
-        
-        // availableWidth should subtract both insets and lineFragmentPadding on both sides
-        let availableWidth = textView.bounds.width - (horizontalInset * 2) - (lineFragmentPadding * 2)
-        let availableHeight = scrollView.contentView.bounds.height - (verticalInset * 2)
-        
-        let cols = Int32(max(10, floor(availableWidth / charSize.width)))
-        let rows = Int32(max(1, floor(availableHeight / charSize.height)))
+        let cell = TerminalTextStyle.cellSize
+        let padding = textView.textContainer?.lineFragmentPadding ?? 0
+        let availableWidth = textView.bounds.width - (Self.textInset.width + padding) * 2
+        let availableHeight = scrollView.contentView.bounds.height - Self.textInset.height * 2
+        let cols = Int32(max(10, floor(availableWidth / cell.width)))
+        let rows = Int32(max(1, floor(availableHeight / cell.height)))
         
         var win = winsize()
         win.ws_row = UInt16(rows)
@@ -1372,6 +1371,7 @@ extension TerminalViewController: NSTextViewDelegate {
             // so a directory sync in the gap before the 133;C marker is deferred
             // rather than injected into the running program.
             pendingCompletion = nil
+            if isAtPrompt, hasShellIntegration { beginWithholdingEcho() } else { appendOutput("\n") }
             if isAtPrompt, hasShellIntegration, input.contains("\t") {
                 // A pasted tab must reach the command as text, not trigger completion.
                 writeToShell("\u{1B}[200~" + input + "\u{1B}[201~\n")
@@ -1468,12 +1468,10 @@ extension TerminalViewController: NSTextViewDelegate {
         let beforePrompt = NSRange(location: 0, length: promptLocation)
         let newline = (textView.string as NSString).range(of: "\n", options: .backwards, range: beforePrompt)
         let lineStart = newline.location == NSNotFound ? 0 : newline.location + 1
-        let list = NSAttributedString(string: candidates + "\n", attributes: [
-            .foregroundColor: AppDesignSystem.Terminal.dimForeground,
-            .font: AppDesignSystem.Typography.monospace()
-        ])
+        let list = Self.plainText(candidates + "\n", color: AppDesignSystem.Terminal.dimForeground)
         storage.insert(list, at: lineStart)
         promptLocation += list.length
+        promptStartLocation += list.length
         textView.setSelectedRange(NSRange(location: caret.location + list.length, length: caret.length))
         textView.scrollToEndOfDocument(nil)
     }

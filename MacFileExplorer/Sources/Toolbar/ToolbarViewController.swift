@@ -22,7 +22,7 @@ protocol ToolbarDelegate: AnyObject {
 /// `[‹ ›] Title / breadcrumb ········ [view pill] [tools…] [sort] [filter] [search ⌘F] [×]`
 class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsStoreDelegate {
 
-    static let height: CGFloat = 52
+    static let height: CGFloat = 48
 
     weak var delegate: ToolbarDelegate?
 
@@ -34,11 +34,21 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
     private var forwardButton: ToolbarIconButton!
     private var titleLabel: NSTextField!
     private var breadcrumbStackView: NSStackView!
+    private var breadcrumbs: Breadcrumbs?
+
+    /// The views of the path: per folder its button, with the separator before it if any.
+    private struct Breadcrumbs {
+        let ellipsis: NSView
+        let isCollapsed: Bool
+        var segments: [[NSView]] = []
+    }
 
     // Right-hand controls
     private var rightStack: NSStackView!
     private var viewModeControl: PillSegmentedControl!
     private var toolsStack: NSStackView!
+    private var toolsGroup: ToolbarGroupView!
+    private var sortFilterGroup: ToolbarGroupView!
     private var hiddenFilesButton: ToolbarIconButton!
     private var splitVerticalButton: ToolbarIconButton!
     private var splitHorizontalButton: ToolbarIconButton!
@@ -77,7 +87,7 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
     }
 
     override func loadView() {
-        view = ChromeSurfaceView(fillColor: AppDesignSystem.Chrome.barBackground)
+        view = ChromeSurfaceView(fillColor: AppDesignSystem.Chrome.contentBackground)
         view.frame = NSRect(x: 0, y: 0, width: 800, height: Self.height)
         setupUI()
         settings.addDelegate(self)
@@ -101,7 +111,7 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
     // MARK: - Setup
 
     private func setupUI() {
-        let bottomBorder = HairlineView(color: AppDesignSystem.Chrome.barBorder)
+        let bottomBorder = HairlineView()
         view.addSubview(bottomBorder)
 
         // Navigation
@@ -139,6 +149,8 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
         titleStack.alignment = .leading
         titleStack.spacing = 0
         titleStack.translatesAutoresizingMaskIntoConstraints = false
+        // Take the space the path needs before truncating its folders.
+        titleStack.setHuggingPriority(.init(1), for: .horizontal)
         titleStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         titleStack.setClippingResistancePriority(.defaultLow, for: .horizontal)
         view.addSubview(titleStack)
@@ -170,7 +182,7 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
 
         toolsStack = NSStackView(views: [hiddenFilesButton, splitVerticalButton, splitHorizontalButton, previewPaneButton, openTerminalButton, storageAnalyzerButton, newFolderButton])
         toolsStack.orientation = .horizontal
-        toolsStack.spacing = 2
+        toolsStack.spacing = 0
 
         overflowButton = makeButton("ellipsis", label: L10n.text("More options"), toolTip: L10n.text("More"), action: #selector(overflowButtonClicked(_:)))
         overflowButton.isHidden = true
@@ -203,13 +215,12 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
         closePaneButton = makeButton("xmark", label: L10n.text("Close Pane"), toolTip: L10n.text("Close Pane (⌘W)"), action: #selector(closePaneButtonClicked(_:)))
         closePaneButton.isHidden = true // Shown when there are multiple panes
 
-        rightStack = NSStackView(views: [viewModeControl, toolsStack, overflowButton, sortButton, filterButton, searchField, closePaneButton])
+        toolsGroup = ToolbarGroupView(views: [toolsStack, overflowButton])
+        sortFilterGroup = ToolbarGroupView(views: [sortButton, filterButton])
+        rightStack = NSStackView(views: [viewModeControl, toolsGroup, sortFilterGroup, searchField, closePaneButton])
         rightStack.orientation = .horizontal
         rightStack.alignment = .centerY
         rightStack.spacing = 8
-        rightStack.setCustomSpacing(2, after: toolsStack)
-        rightStack.setCustomSpacing(2, after: overflowButton)
-        rightStack.setCustomSpacing(2, after: sortButton)
         rightStack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(rightStack)
 
@@ -413,6 +424,7 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
     override func viewDidLayout() {
         super.viewDidLayout()
         adjustOverflowIfNeeded()
+        fitBreadcrumbs()
     }
 
     /// Moves tool buttons that don't fit into the "…" overflow menu. Widths come
@@ -453,6 +465,7 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
             if button.isHidden == shouldShow { button.isHidden = !shouldShow }
         }
 
+        if toolsGroup.isHidden != (candidateCount == 0) { toolsGroup.isHidden = candidateCount == 0 }
         let overflowHidden = overflowItems.isEmpty
         if overflowButton.isHidden != overflowHidden { overflowButton.isHidden = overflowHidden }
         overflowMenu.removeAllItems()
@@ -488,12 +501,15 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
         let collapsed = segments.count > maxSegments
         let visibleSegments = collapsed ? Array(segments.suffix(maxSegments)) : segments
 
-        if collapsed {
-            breadcrumbStackView.addArrangedSubview(makeBreadcrumbSeparator("… ›"))
-        }
+        let ellipsis = makeBreadcrumbSeparator("… ›")
+        breadcrumbStackView.addArrangedSubview(ellipsis)
+        breadcrumbs = Breadcrumbs(ellipsis: ellipsis, isCollapsed: collapsed)
         for (index, segment) in visibleSegments.enumerated() {
+            var views: [NSView] = []
             if index > 0 {
-                breadcrumbStackView.addArrangedSubview(makeBreadcrumbSeparator("›"))
+                let separator = makeBreadcrumbSeparator("›")
+                breadcrumbStackView.addArrangedSubview(separator)
+                views.append(separator)
             }
             let button = NSButton(title: segment.title, target: self, action: #selector(breadcrumbClicked(_:)))
             button.isBordered = false
@@ -506,6 +522,39 @@ class ToolbarViewController: NSViewController, NSSearchFieldDelegate, SettingsSt
             button.toolTip = segment.url.path
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             breadcrumbStackView.addArrangedSubview(button)
+            breadcrumbs?.segments.append(views + [button])
+        }
+        fitBreadcrumbs()
+        view.needsLayout = true
+    }
+
+    /// Shows as many of the last folders as fit and stands "…" in for the others, instead of
+    /// squeezing every name. Uses natural widths, so repeated layout passes agree.
+    private func fitBreadcrumbs() {
+        guard let breadcrumbs, let titleStack = breadcrumbStackView.superview else { return }
+        let available = rightStack.frame.minX - titleStack.frame.minX - 12
+        let spacing = breadcrumbStackView.spacing
+        func width(_ views: [NSView]) -> CGFloat {
+            views.reduce(0) { $0 + $1.intrinsicContentSize.width + spacing }
+        }
+
+        var shown = breadcrumbs.segments.count
+        while shown > 1 {
+            let needsEllipsis = breadcrumbs.isCollapsed || shown < breadcrumbs.segments.count
+            let folders = Array(breadcrumbs.segments.suffix(shown))
+            // The first folder shown has no separator before it.
+            let total = width([folders[0].last].compactMap { $0 }) + folders.dropFirst().reduce(0) { $0 + width($1) }
+                + (needsEllipsis ? width([breadcrumbs.ellipsis]) : 0)
+            if total <= available { break }
+            shown -= 1
+        }
+
+        let firstShown = breadcrumbs.segments.count - shown
+        breadcrumbs.ellipsis.isHidden = !(breadcrumbs.isCollapsed || firstShown > 0)
+        for (index, views) in breadcrumbs.segments.enumerated() {
+            for view in views {
+                view.isHidden = index < firstShown || (index == firstShown && view !== views.last)
+            }
         }
     }
 

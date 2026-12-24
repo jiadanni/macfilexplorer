@@ -39,6 +39,17 @@ final class FileBrowserRegressionTests: XCTestCase {
 
     private func names(_ source: FileBrowserDataSource) -> [String]? { source.rootItem?.children?.map(\.name) }
 
+    func testList_StartsBelowTheHeaderAndFillsTheWidth() async throws {
+        try makeFiles("a.txt", "b.txt")
+        let browser = await showBrowser(.list, expecting: 2)
+        browser.view.layoutSubtreeIfNeeded()
+        let outline = try XCTUnwrap(browser.outlineView)
+        let clip = try XCTUnwrap(outline.enclosingScrollView?.contentView)
+        XCTAssertEqual(clip.bounds.minY, -clip.contentInsets.top, accuracy: 0.5, "The header must not cover the first row")
+        let columns = outline.tableColumns.filter { !$0.isHidden }.reduce(0) { $0 + $1.width }
+        XCTAssertEqual(columns, clip.bounds.width, accuracy: 24)
+    }
+
     private func showBrowser(_ mode: ViewMode, expecting count: Int) async -> FileBrowserViewController {
         settings.defaultViewMode = mode
         let browser = FileBrowserViewController(settings: settings)

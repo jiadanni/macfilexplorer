@@ -86,10 +86,12 @@ final class FileBrowserUISetupController {
         // Stripes and selection are drawn by RoundedSelectionRowView
         outline.usesAlternatingRowBackgroundColors = false
         outline.style = .fullWidth
+        outline.headerView = ChromeTableHeaderView(frame: outline.headerView?.frame ?? .zero)
         outline.backgroundColor = AppDesignSystem.Chrome.contentBackground
         outline.intercellSpacing = NSSize(width: 0, height: 0)
         outline.gridStyleMask = []
-        outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        outline.columnAutoresizingStyle = .noColumnAutoresizing
+        outline.onAvailableWidthChange = { [weak vc] in vc?.fillWidthWithNameColumn() }
         
         let scroll = NSScrollView()
         scroll.documentView = outline

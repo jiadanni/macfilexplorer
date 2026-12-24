@@ -47,18 +47,14 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         }
     }
 
-    static let stripHeight: CGFloat = 32
+    static let stripHeight: CGFloat = 38
     private static let tabHeight: CGFloat = 26
 
     private func setupUI() {
-        // Tab strip: one step darker than the content; the selected tab is
-        // raised in the content color so it reads as attached to the pane below.
-        let strip = ChromeSurfaceView(fillColor: AppDesignSystem.Chrome.tabStripBackground)
+        // The strip shares the content surface; the selected tab is a rounded fill on it.
+        let strip = ChromeSurfaceView(fillColor: AppDesignSystem.Chrome.contentBackground)
         strip.translatesAutoresizingMaskIntoConstraints = false
         tabBarContainer = strip
-
-        let separator = HairlineView()
-        tabBarContainer.addSubview(separator)
 
         view.addSubview(tabBarContainer)
 
@@ -66,7 +62,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         tabButtonsStackView.translatesAutoresizingMaskIntoConstraints = false
         tabButtonsStackView.orientation = .horizontal
         tabButtonsStackView.spacing = 2
-        tabButtonsStackView.alignment = .bottom
+        tabButtonsStackView.alignment = .centerY
         tabBarContainer.addSubview(tabButtonsStackView)
 
         let newTabButton = ToolbarIconButton(symbolName: "plus", accessibilityDescription: L10n.text("New Tab"))
@@ -87,18 +83,14 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
             tabBarContainer.heightAnchor.constraint(equalToConstant: Self.stripHeight),
 
             tabButtonsStackView.leadingAnchor.constraint(equalTo: tabBarContainer.leadingAnchor, constant: 8),
-            tabButtonsStackView.bottomAnchor.constraint(equalTo: tabBarContainer.bottomAnchor),
+            tabButtonsStackView.centerYAnchor.constraint(equalTo: tabBarContainer.centerYAnchor),
             tabButtonsStackView.heightAnchor.constraint(equalToConstant: Self.tabHeight),
 
             newTabButton.leadingAnchor.constraint(equalTo: tabButtonsStackView.trailingAnchor, constant: 2),
             newTabButton.trailingAnchor.constraint(lessThanOrEqualTo: tabBarContainer.trailingAnchor, constant: -8),
-            newTabButton.bottomAnchor.constraint(equalTo: tabBarContainer.bottomAnchor, constant: -1),
+            newTabButton.centerYAnchor.constraint(equalTo: tabBarContainer.centerYAnchor),
             newTabButton.widthAnchor.constraint(equalToConstant: 26),
-            newTabButton.heightAnchor.constraint(equalToConstant: 24),
-
-            separator.leadingAnchor.constraint(equalTo: tabBarContainer.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: tabBarContainer.trailingAnchor),
-            separator.bottomAnchor.constraint(equalTo: tabBarContainer.bottomAnchor),
+            newTabButton.heightAnchor.constraint(equalToConstant: 26),
 
             tabView.topAnchor.constraint(equalTo: tabBarContainer.bottomAnchor),
             tabView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -114,7 +106,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         guard let button = tabButtons.safe(at: index) else { return }
         let isSelected = index == currentTabIndex
         button.attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: isSelected ? .medium : .regular),
+            .font: NSFont.systemFont(ofSize: 12, weight: isSelected ? .medium : .regular),
             .foregroundColor: isSelected ? NSColor.labelColor : NSColor.secondaryLabelColor
         ])
         button.setAccessibilityLabel("\(title) tab")
@@ -145,7 +137,7 @@ class TabBarController: NSViewController, SplitPaneViewControllerDelegate {
         button.lineBreakMode = .byTruncatingTail
         button.translatesAutoresizingMaskIntoConstraints = false
         button.attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: isSelected ? .medium : .regular),
+            .font: NSFont.systemFont(ofSize: 12, weight: isSelected ? .medium : .regular),
             .foregroundColor: isSelected ? NSColor.labelColor : NSColor.secondaryLabelColor
         ])
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

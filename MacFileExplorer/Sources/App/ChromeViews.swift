@@ -47,6 +47,25 @@ class ChromeSurfaceView: NSView {
     }
 }
 
+/// Container whose content starts at the top, for use as a scroll view's document.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// The standard translucent sidebar background.
+final class SidebarMaterialView: NSVisualEffectView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        material = .sidebar
+        blendingMode = .behindWindow
+        state = .followsWindowActiveState
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+}
+
 /// One-point divider line using a chrome color token.
 ///
 /// The color/axis initializer is the designated one so that `HairlineView()`
@@ -146,7 +165,10 @@ final class ToolbarIconButton: NSButton {
         }
         if let fill {
             fill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+            // Inside a group, match the inset of the selected segment beside it.
+            let rect = bounds.height > 26 ? bounds.insetBy(dx: 1, dy: 2) : bounds
+            let radius = min(AppDesignSystem.Chrome.controlRadius, rect.height / 2)
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
         }
         super.draw(dirtyRect)
     }
@@ -165,6 +187,35 @@ final class ToolbarIconButton: NSButton {
             contentTintColor = .secondaryLabelColor
         }
         needsDisplay = true
+    }
+}
+
+// MARK: - Toolbar Group
+
+/// Rounded background shared by related toolbar buttons, matching `PillSegmentedControl`.
+final class ToolbarGroupView: ChromeSurfaceView {
+    init(views: [NSView]) {
+        super.init(frame: .zero)
+        fillColor = AppDesignSystem.Chrome.controlFill
+        cornerRadius = AppDesignSystem.Chrome.controlRadius
+        translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = NSStackView(views: views)
+        stack.orientation = .horizontal
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            heightAnchor.constraint(equalToConstant: 28)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
     }
 }
 
@@ -194,7 +245,7 @@ final class PillSegmentedControl: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.radioGroup)
 
-        background.cornerRadius = 7
+        background.cornerRadius = AppDesignSystem.Chrome.controlRadius
         background.translatesAutoresizingMaskIntoConstraints = false
         addSubview(background)
 
@@ -280,7 +331,8 @@ final class PillSegmentedControl: NSView {
         override func draw(_ dirtyRect: NSRect) {
             if isSelectedSegment {
                 AppDesignSystem.Chrome.controlSelectedFill.setFill()
-                NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+                let radius = AppDesignSystem.Chrome.controlRadius - PillSegmentedControl.inset
+                NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
             }
             super.draw(dirtyRect)
         }
@@ -354,6 +406,12 @@ final class RoundedSelectionRowView: NSTableRowView {
     }
 }
 
+/// Column header drawn without vibrancy, which would lighten its flat fill in dark mode
+/// and let the rows show through.
+final class ChromeTableHeaderView: NSTableHeaderView {
+    override var allowsVibrancy: Bool { false }
+}
+
 /// Flat column header: small medium-weight secondary titles over the content
 /// background, a single bottom hairline and no column separators.
 final class ChromeTableHeaderCell: NSTableHeaderCell {
@@ -409,6 +467,23 @@ final class ChromeTableHeaderCell: NSTableHeaderCell {
 /// inside a `RoundedSelectionRowView`'s inset selection rather than on its edge.
 final class InsetOutlineView: NSOutlineView {
     var leadingContentInset: CGFloat = 8
+    /// Called when the visible width changes, e.g. with the window or the preview pane.
+    var onAvailableWidthChange: (() -> Void)?
+
+    override func resize(withOldSuperviewSize oldSize: NSSize) {
+        super.resize(withOldSuperviewSize: oldSize)
+        if let superview, superview.bounds.width != oldSize.width { onAvailableWidthChange?() }
+    }
+
+    override func tile() {
+        super.tile()
+        enclosingSidebarList?.rowsDidChange()
+    }
+
+    override func scrollRowToVisible(_ row: Int) {
+        super.scrollRowToVisible(row)
+        enclosingSidebarList?.revealInSidebar(rect(ofRow: row))
+    }
 
     override func frameOfOutlineCell(atRow row: Int) -> NSRect {
         var frame = super.frameOfOutlineCell(atRow: row)

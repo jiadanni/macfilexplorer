@@ -23,9 +23,6 @@ struct AppDesignSystem {
         /// Widget/panel background color
         static let widgetBackground = NSColor.controlBackgroundColor
 
-        /// Widget/panel border color
-        static let widgetBorder = NSColor.separatorColor
-
         /// Success/granted permission color
         static let success = NSColor.systemGreen
 
@@ -37,11 +34,6 @@ struct AppDesignSystem {
 
         /// Inactive/placeholder color
         static let inactive = NSColor.secondaryLabelColor
-
-        /// Subtle hover overlay (e.g. Start Page card hover)
-        static var hoverOverlay: NSColor {
-            return NSColor.customAccentColor.withAlphaComponent(0.05)
-        }
 
         /// Stronger hover/pressed overlay (e.g. toolbar icon buttons)
         static var hoverOverlayStrong: NSColor {
@@ -56,28 +48,34 @@ struct AppDesignSystem {
 
     // MARK: - Window Chrome
 
-    /// Surface colors for the main window chrome (sidebar, toolbar, tab strip,
-    /// file list, status bar). Dark values follow the "File Explorer Redesign"
-    /// mock; light values are tuned counterparts so the app still honours the
-    /// system appearance.
+    /// Surface colors for the main window. There are only two surfaces: the translucent
+    /// sidebar (`SidebarMaterialView`) and one content surface shared by the tab strip,
+    /// toolbar, file list, preview, terminal and status bar.
     struct Chrome {
-        private static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
+        static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
             NSColor(name: nil) { appearance in
                 appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
             }
         }
 
-        /// Sidebar and toolbar surface (#262626)
-        static let barBackground = dynamic(light: NSColor(white: 0.93, alpha: 1), dark: NSColor(white: 0.149, alpha: 1))
+        /// Near-black or near-white, whichever contrasts more with `fill` in the current appearance.
+        static func contrasting(with fill: NSColor) -> NSColor {
+            NSColor(name: nil) { appearance in
+                var luminance: CGFloat = 0
+                appearance.performAsCurrentDrawingAppearance {
+                    guard let color = fill.usingColorSpace(.sRGB) else { return }
+                    func linear(_ value: CGFloat) -> CGFloat { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+                    luminance = 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
+                }
+                return NSColor(white: luminance > 0.18 ? 0.08 : 0.97, alpha: 1)
+            }
+        }
 
-        /// File list / preview surface (#1E1E1E)
+        /// Everything right of the sidebar (#1E1E1E in dark mode)
         static let contentBackground = dynamic(light: .white, dark: NSColor(white: 0.118, alpha: 1))
 
-        /// Tab strip surface, one step darker than content (#1A1A1A)
-        static let tabStripBackground = dynamic(light: NSColor(white: 0.88, alpha: 1), dark: NSColor(white: 0.102, alpha: 1))
-
-        /// Strong divider between chrome regions (toolbar bottom, sidebar edge)
-        static let barBorder = dynamic(light: NSColor(white: 0, alpha: 0.12), dark: NSColor(white: 0, alpha: 0.5))
+        /// Cards on the Start page
+        static let cardFill = dynamic(light: NSColor(white: 0, alpha: 0.035), dark: NSColor(white: 1, alpha: 0.045))
 
         /// Hairline inside content areas (column header, status bar, preview edge)
         static let hairline = dynamic(light: NSColor(white: 0, alpha: 0.08), dark: NSColor(white: 1, alpha: 0.06))
@@ -85,8 +83,18 @@ struct AppDesignSystem {
         /// Background of grouped controls such as the view-mode pill and search field
         static let controlFill = dynamic(light: NSColor(white: 0, alpha: 0.05), dark: NSColor(white: 1, alpha: 0.06))
 
+        /// Corner radius of 28 pt toolbar controls: capsules on macOS 26 and later, like the
+        /// system search field beside them, rounded rectangles before.
+        static let controlRadius: CGFloat = {
+            if #available(macOS 26, *) { return 14 }
+            return 7
+        }()
+
         /// Selected segment inside the view-mode pill
         static let controlSelectedFill = dynamic(light: .white, dark: NSColor(white: 1, alpha: 0.14))
+
+        /// Selected tab in the tab strip
+        static let tabSelectedFill = dynamic(light: NSColor(white: 0, alpha: 0.08), dark: NSColor(white: 1, alpha: 0.12))
 
         /// Hover fill for borderless toolbar buttons
         static let controlHoverFill = dynamic(light: NSColor(white: 0, alpha: 0.06), dark: NSColor(white: 1, alpha: 0.08))
@@ -116,7 +124,7 @@ struct AppDesignSystem {
         static let largeTitle = NSFont.systemFont(ofSize: 28, weight: .bold)
 
         /// Widget title
-        static let widgetTitle = NSFont.systemFont(ofSize: 16, weight: .semibold)
+        static let widgetTitle = NSFont.systemFont(ofSize: 13, weight: .semibold)
 
         /// Widget subtitle
         static let widgetSubtitle = NSFont.systemFont(ofSize: 13, weight: .regular)
@@ -135,6 +143,9 @@ struct AppDesignSystem {
 
         /// Sidebar row label (Favorites, Locations, Folder Explorer rows)
         static let sidebarRow = NSFont.systemFont(ofSize: 13, weight: .regular)
+
+        /// Title of a panel header (Terminal, Preview)
+        static let panelTitle = NSFont.systemFont(ofSize: 11, weight: .semibold)
 
         /// Current folder name in the toolbar
         static let toolbarTitle = NSFont.systemFont(ofSize: 15, weight: .semibold)
@@ -188,63 +199,59 @@ struct AppDesignSystem {
         /// Small control corner radius (address bar, banners, chips)
         static let controlCornerRadius: CGFloat = 6
 
-        /// Widget border width
-        static let borderWidth: CGFloat = 1
-
         /// Maximum content width for Start Page
-        static let maxContentWidth: CGFloat = 1200
+        static let maxContentWidth: CGFloat = 760
 
         /// Minimum widget height
         static let minWidgetHeight: CGFloat = 100
 
         /// Maximum widget height (before scrolling)
         static let maxWidgetHeight: CGFloat = 400
-
-        /// Widget shadow
-        static var shadow: NSShadow {
-            let shadow = NSShadow()
-            shadow.shadowOffset = NSSize(width: 0, height: -2)
-            shadow.shadowBlurRadius = 8
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.1)
-            return shadow
-        }
     }
 
     // MARK: - Terminal
 
-    /// Colors for the Terminal panel, which intentionally keeps a fixed
-    /// dark theme regardless of the system's light/dark appearance.
+    /// Colors for the Terminal panel. It shares the content surface and follows the
+    /// system appearance like the rest of the window.
     struct Terminal {
-        static let background = NSColor(white: 0.094, alpha: 1.0)
-        static let headerBackground = background
-        static let headerDivider = NSColor(white: 1, alpha: 0.05)
-        static let foreground = NSColor(white: 0.9, alpha: 1.0)
-        static let brightForeground = NSColor(white: 0.95, alpha: 1.0)
-        static let dimForeground = NSColor(white: 1, alpha: 0.35)
-        static let headerTitleColor = NSColor(white: 1, alpha: 0.55)
-        static let headerSubtitleColor = NSColor(white: 1, alpha: 0.3)
-        static let headerTitleFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-        static let headerSubtitleFont = NSFont.systemFont(ofSize: 11, weight: .regular)
+        static let background = Chrome.contentBackground
+        static let foreground = Chrome.dynamic(light: NSColor(white: 0.13, alpha: 1), dark: NSColor(white: 0.9, alpha: 1))
+        static let dimForeground = Chrome.dynamic(light: NSColor(white: 0, alpha: 0.55), dark: NSColor(white: 1, alpha: 0.55))
     }
 
-    /// ANSI 16-color palette (SGR codes 30-37, 90-97)
+    /// ANSI 16-color palette (SGR codes 30-37, 90-97), tuned to stay readable on the
+    /// content surface in both appearances.
     enum TerminalANSI {
-        static let black = NSColor.black
-        static let red = NSColor.red
-        static let green = NSColor.green
-        static let yellow = NSColor.yellow
-        static let blue = NSColor.blue
-        static let magenta = NSColor.magenta
-        static let cyan = NSColor.cyan
-        static let white = NSColor.white
-        static let brightBlack = NSColor.darkGray
-        static let brightRed = NSColor(red: 1.0, green: 0.4, blue: 0.4, alpha: 1.0)
-        static let brightGreen = NSColor(red: 0.4, green: 1.0, blue: 0.4, alpha: 1.0)
-        static let brightYellow = NSColor(red: 1.0, green: 1.0, blue: 0.4, alpha: 1.0)
-        static let brightBlue = NSColor(red: 0.4, green: 0.4, blue: 1.0, alpha: 1.0)
-        static let brightMagenta = NSColor(red: 1.0, green: 0.4, blue: 1.0, alpha: 1.0)
-        static let brightCyan = NSColor(red: 0.4, green: 1.0, blue: 1.0, alpha: 1.0)
-        static let brightWhite = NSColor(white: 0.95, alpha: 1.0)
+        static let black = color(light: 0x1D1D1F, dark: 0x6B6B70)
+        static let red = color(light: 0xC4262E, dark: 0xFF7B72)
+        static let green = color(light: 0x1F7A3D, dark: 0x7BCB8B)
+        static let yellow = color(light: 0x8A6100, dark: 0xE5C07B)
+        static let blue = color(light: 0x1D5FD0, dark: 0x74B0FF)
+        static let magenta = color(light: 0x8B3FC2, dark: 0xD0A0F5)
+        static let cyan = color(light: 0x0F7480, dark: 0x6FCAD6)
+        static let white = color(light: 0x5E5E63, dark: 0xCFCFD4)
+        static let brightBlack = color(light: 0x6E6E73, dark: 0x8E8E93)
+        static let brightRed = color(light: 0xD93A40, dark: 0xFF9A92)
+        static let brightGreen = color(light: 0x2A8A49, dark: 0x98DDA5)
+        static let brightYellow = color(light: 0x996D00, dark: 0xF2D399)
+        static let brightBlue = color(light: 0x2F70E0, dark: 0x9AC6FF)
+        static let brightMagenta = color(light: 0x9C52D1, dark: 0xE0BDFA)
+        static let brightCyan = color(light: 0x18818E, dark: 0x93DCE5)
+        static let brightWhite = color(light: 0x3A3A3C, dark: 0xF5F5F7)
+
+        /// Indexed by ANSI color number (0-15).
+        static let palette: [NSColor] = [
+            black, red, green, yellow, blue, magenta, cyan, white,
+            brightBlack, brightRed, brightGreen, brightYellow, brightBlue, brightMagenta, brightCyan, brightWhite
+        ]
+
+        private static func color(light: UInt32, dark: UInt32) -> NSColor {
+            Chrome.dynamic(light: rgb(light), dark: rgb(dark))
+        }
+
+        private static func rgb(_ hex: UInt32) -> NSColor {
+            NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        }
     }
 
     // MARK: - Animation
@@ -312,13 +319,8 @@ struct AppDesignSystem {
 
     /// Creates a styled widget container view
     static func createWidgetContainer() -> NSView {
-        let container = NSView()
-        container.wantsLayer = true
-        container.layer?.backgroundColor = Colors.widgetBackground.cgColor
-        container.layer?.cornerRadius = Layout.cornerRadius
-        container.layer?.borderWidth = Layout.borderWidth
-        container.layer?.borderColor = Colors.widgetBorder.cgColor
-        container.shadow = Layout.shadow
+        let container = ChromeSurfaceView(fillColor: Chrome.cardFill)
+        container.cornerRadius = Layout.cornerRadius
         return container
     }
 

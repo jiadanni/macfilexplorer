@@ -332,6 +332,38 @@ class TerminalViewControllerTests: XCTestCase {
         XCTAssertTrue(sut.textViewStringForTesting.hasSuffix("one\ntwo"))
     }
 
+    func testCarriageReturn_ReplacesTheLineWhileACommandRuns() {
+        _ = sut.view
+        sut.processOutput("MFE_SENTINEL_12345\n")
+        sut.processOutput("\u{1B}]133;C\u{07}first\n10%\r")
+        sut.processOutput("55%\r")
+        sut.processOutput("100%\n")
+        XCTAssertTrue(sut.textViewStringForTesting.hasSuffix("first\n100%\n"), sut.textViewStringForTesting)
+    }
+
+    func testTextStyle_KeepsTextReadableOnColouredBackgrounds() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            for fill in AppDesignSystem.TerminalANSI.palette {
+                var ratio: CGFloat = 0
+                appearance.performAsCurrentDrawingAppearance {
+                    ratio = Self.contrast(AppDesignSystem.Chrome.contrasting(with: fill), fill)
+                }
+                XCTAssertGreaterThan(ratio, 4, "\(name.rawValue) \(fill)")
+            }
+        }
+    }
+
+    private static func contrast(_ first: NSColor, _ second: NSColor) -> CGFloat {
+        func luminance(_ color: NSColor) -> CGFloat {
+            guard let rgb = color.usingColorSpace(.sRGB) else { return 0 }
+            func linear(_ value: CGFloat) -> CGFloat { value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+        }
+        let values = [luminance(first), luminance(second)].sorted()
+        return (values[1] + 0.05) / (values[0] + 0.05)
+    }
+
     func testSplitAtStateChanges_CutsAfterMarkersAndAtScreenSwitches() {
         let esc = "\u{1B}"
         XCTAssertEqual(TerminalViewController.splitAtStateChanges("a\(esc)]133;B\u{07}b\(esc)[31mc\(esc)[?1049hd"),
